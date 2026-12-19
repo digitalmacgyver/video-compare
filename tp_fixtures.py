@@ -274,3 +274,181 @@ def inject_cross_color(U, V, region_id, chroma_amp=60):
     V[y:y + h, ux0:ux1] = np.clip(
         V[y:y + h, ux0:ux1].astype(np.int32) + chroma_amp, 0, 1023
     ).astype(np.uint16)
+
+
+# =====================================================================
+# Capture simulation (picture position, blanking, levels, clipping)
+# =====================================================================
+#
+# Real capture devices differ from the ideal chart mainly by where they
+# put the picture in the raster (whole-line vertical shifts, small
+# horizontal shifts, blank bars, 480- vs 486-line rasters) and by their
+# levels (gain, black level, retained NTSC setup, hard clipping). This
+# helper applies those to the ideal frame and returns the ground truth,
+# so tests can assert that measurements are unaffected by position and
+# that level faults are reported for what they are.
+
+BLANK_Y10 = tp_chart.BLACK_Y10
+SETUP_FRACTION = 0.075   # NTSC-M setup: black sits at 7.5 IRE
+
+
+def _translate_plane(plane, dx, dy, fill):
+    """Shift a plane by (dx, dy). dy must be whole lines; dx may be
+    fractional (linear interpolation). Exposed samples are set to fill."""
+    h, w = plane.shape
+    if float(dx).is_integer():
+        dxi = int(dx)
+        out = np.full_like(plane, fill)
+        sx0 = max(0, -dxi); sx1 = min(w, w - dxi)
+        sy0 = max(0, -dy);  sy1 = min(h, h - dy)
+        if sx1 > sx0 and sy1 > sy0:
+            out[max(0, dy):max(0, dy) + (sy1 - sy0),
+                max(0, dxi):max(0, dxi) + (sx1 - sx0)] = plane[sy0:sy1, sx0:sx1]
+        return out
+    import cv2
+    M = np.float32([[1, 0, dx], [0, 1, dy]])
+    out = cv2.warpAffine(plane.astype(np.float32), M, (w, h),
+                         flags=cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_CONSTANT, borderValue=float(fill))
+    return np.clip(np.rint(out), 0, 1023).astype(plane.dtype)
+
+
+def simulate_capture(
+    shift_x: float = 0.0,
+    shift_y: int = 0,
+    blank_left: int = 0,
+    blank_right: int = 0,
+    blank_top: int = 0,
+    blank_bottom: int = 0,
+    out_height: int = 486,
+    drop_top: int = None,
+    luma_gain: float = 1.0,
+    luma_offset: float = 0.0,
+    setup_retained: bool = False,
+    chroma_gain: float = 1.0,
+    clip_low: float = None,
+    clip_high: float = None,
+    chroma_clip: Tuple[float, float] = None,
+    noise_sigma: float = 0.0,
+    source: Tuple[np.ndarray, np.ndarray, np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Ideal chart as a capture device might deliver it.
+
+    Order of operations, as in a real pipeline: levels, clipping, picture
+    position, blanking, raster crop, noise.
+
+    shift_x / shift_y: picture displacement in the 486-line raster
+        (positive = right / down). shift_y is whole lines.
+    blank_*: samples at each edge forced to blanking level (black).
+    out_height: 486, or 480 for a cropped raster. drop_top is how many of
+        the (486 - out_height) removed lines come off the top; default
+        half of them.
+    luma_gain / luma_offset: Y' = black + gain * (Y - black) + offset.
+    setup_retained: the device did not remove NTSC setup (gain 0.925,
+        black raised by 7.5% of the range), applied before gain/offset.
+    chroma_gain: scales U and V about the chroma centre.
+    clip_low / clip_high: hard luma clip codes.
+    chroma_clip: (low, high) hard clip codes for U and V.
+
+    Returns (Y, U, V, truth). truth holds the effective luma gain and
+    black offset, the clip codes, the shifts, blank edges and the range
+    of chart rows that survive in the output.
+    """
+    if source is None:
+        Y, U, V = tp_synthesize.synthesize(720, 486)
+    else:
+        Y, U, V = (p.copy() for p in source)
+    dtype = Y.dtype
+    black = float(tp_chart.BLACK_Y10)
+    span = float(tp_chart.Y_RANGE)
+    centre = float(tp_chart.CHROMA_CENTER)
+
+    # --- levels ---
+    gain_eff = 1.0
+    off_eff = 0.0
+    if setup_retained:
+        gain_eff *= (1.0 - SETUP_FRACTION)
+        off_eff += SETUP_FRACTION * span
+    gain_eff *= luma_gain
+    off_eff = off_eff * luma_gain + luma_offset
+    Yf = black + gain_eff * (Y.astype(np.float64) - black) + off_eff
+    Uf = centre + chroma_gain * (U.astype(np.float64) - centre)
+    Vf = centre + chroma_gain * (V.astype(np.float64) - centre)
+
+    # --- clipping ---
+    if clip_low is not None:
+        Yf = np.maximum(Yf, clip_low)
+    if clip_high is not None:
+        Yf = np.minimum(Yf, clip_high)
+    if chroma_clip is not None:
+        Uf = np.clip(Uf, chroma_clip[0], chroma_clip[1])
+        Vf = np.clip(Vf, chroma_clip[0], chroma_clip[1])
+    Y = np.clip(np.rint(Yf), 0, 1023).astype(dtype)
+    U = np.clip(np.rint(Uf), 0, 1023).astype(dtype)
+    V = np.clip(np.rint(Vf), 0, 1023).astype(dtype)
+
+    # --- picture position ---
+    shift_y = int(shift_y)
+    if shift_x != 0 or shift_y != 0:
+        Y = _translate_plane(Y, shift_x, shift_y, BLANK_Y10)
+        U = _translate_plane(U, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER)
+        V = _translate_plane(V, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER)
+
+    # --- blanking ---
+    h, w = Y.shape
+    if blank_top:
+        Y[:blank_top] = BLANK_Y10; U[:blank_top] = centre; V[:blank_top] = centre
+    if blank_bottom:
+        Y[h - blank_bottom:] = BLANK_Y10
+        U[h - blank_bottom:] = centre; V[h - blank_bottom:] = centre
+    if blank_left:
+        Y[:, :blank_left] = BLANK_Y10
+        U[:, :(blank_left + 1) // 2] = centre; V[:, :(blank_left + 1) // 2] = centre
+    if blank_right:
+        Y[:, w - blank_right:] = BLANK_Y10
+        U[:, (w - blank_right) // 2:] = centre; V[:, (w - blank_right) // 2:] = centre
+
+    # --- raster crop ---
+    removed = 486 - int(out_height)
+    if removed < 0:
+        raise ValueError("out_height cannot exceed 486")
+    if drop_top is None:
+        drop_top = removed // 2
+    if not 0 <= drop_top <= removed:
+        raise ValueError("drop_top must be between 0 and 486 - out_height")
+    if removed:
+        Y = Y[drop_top:drop_top + out_height].copy()
+        U = U[drop_top:drop_top + out_height].copy()
+        V = V[drop_top:drop_top + out_height].copy()
+
+    # --- noise ---
+    if noise_sigma > 0:
+        Y = _add_noise(Y, noise_sigma)
+
+    # Chart row r lands on output row r + shift_y - drop_top. It survives
+    # if that row exists and is not blanked.
+    first_out = max(0, blank_top - drop_top)
+    last_out = min(out_height - 1, 485 - blank_bottom - drop_top)
+    row_offset = shift_y - drop_top
+    first_chart = max(0, first_out - row_offset)
+    last_chart = min(485, last_out - row_offset)
+    truth = {
+        "raster": [720, int(out_height)],
+        "shift_x": float(shift_x),
+        "shift_y": int(shift_y),
+        "drop_top": int(drop_top),
+        "row_offset": int(row_offset),
+        "blank": {"left": int(blank_left), "right": int(blank_right),
+                  "top": int(blank_top), "bottom": int(blank_bottom)},
+        "chart_rows_visible": [int(first_chart), int(last_chart)],
+        "lines_truncated_top": int(first_chart),
+        "lines_truncated_bottom": int(485 - last_chart),
+        "luma_gain": float(gain_eff),
+        "black_offset": float(off_eff),
+        "chroma_gain": float(chroma_gain),
+        "clip_low": clip_low,
+        "clip_high": clip_high,
+        "chroma_clip": list(chroma_clip) if chroma_clip is not None else None,
+        "setup_retained": bool(setup_retained),
+    }
+    return Y, U, V, truth

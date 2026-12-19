@@ -153,6 +153,95 @@ def test_inject_cross_color_raises_xc_metric():
     assert bad["regions"]["XC_WEDGE_5MHz"]["chroma_rms"] > 30
 
 
+# --- simulate_capture -------------------------------------------------
+
+def _ideal():
+    import tp_synthesize
+    return tp_synthesize.synthesize(720, 486)
+
+
+def test_simulate_capture_identity_is_ideal():
+    Yi, Ui, Vi = _ideal()
+    Y, U, V, t = tp_fixtures.simulate_capture()
+    assert np.array_equal(Y, Yi) and np.array_equal(U, Ui) and np.array_equal(V, Vi)
+    assert t["chart_rows_visible"] == [0, 485]
+    assert t["lines_truncated_top"] == 0 and t["lines_truncated_bottom"] == 0
+    assert t["luma_gain"] == 1.0 and t["black_offset"] == 0.0
+
+
+def test_simulate_capture_vertical_shift_truncates_top():
+    Yi, _, _ = _ideal()
+    Y, U, V, t = tp_fixtures.simulate_capture(shift_y=-3)
+    # chart row r is now at row r-3; the first three chart rows are gone
+    assert np.array_equal(Y[0:483], Yi[3:486])
+    assert (Y[483:] == tp_fixtures.BLANK_Y10).all()
+    assert t["lines_truncated_top"] == 3
+    assert t["lines_truncated_bottom"] == 0
+    assert t["row_offset"] == -3
+
+
+def test_simulate_capture_blank_bars():
+    Y, U, V, t = tp_fixtures.simulate_capture(blank_left=11, blank_right=4,
+                                              blank_top=2, blank_bottom=9)
+    assert (Y[:, :11] == 64).all() and (Y[:, 716:] == 64).all()
+    assert (Y[:2] == 64).all() and (Y[477:] == 64).all()
+    assert (U[:, :6] == 512).all()
+    assert t["blank"] == {"left": 11, "right": 4, "top": 2, "bottom": 9}
+    assert t["lines_truncated_top"] == 2 and t["lines_truncated_bottom"] == 9
+
+
+def test_simulate_capture_480_line_variants():
+    Yi, _, _ = _ideal()
+    for drop_top in (3, 4, 5):
+        Y, U, V, t = tp_fixtures.simulate_capture(out_height=480, drop_top=drop_top)
+        assert Y.shape == (480, 720) and U.shape == (480, 360)
+        assert np.array_equal(Y, Yi[drop_top:drop_top + 480])
+        assert t["row_offset"] == -drop_top
+        assert t["lines_truncated_top"] == drop_top
+        assert t["lines_truncated_bottom"] == 6 - drop_top
+
+
+def test_simulate_capture_subpixel_horizontal_shift():
+    Yi, _, _ = _ideal()
+    Y, U, V, t = tp_fixtures.simulate_capture(shift_x=2.5)
+    # A vertical grid line (dark dip) moves right by 2.5 px. Compare the
+    # dip centroid on a row with plain grey either side of the line.
+    row_i = 502.0 - Yi[135, 290:312].astype(float)
+    row_s = 502.0 - Y[135, 290:312].astype(float)
+    xs = np.arange(290, 312)
+    ci = (row_i.clip(0) * xs).sum() / row_i.clip(0).sum()
+    cs = (row_s.clip(0) * xs).sum() / row_s.clip(0).sum()
+    assert abs((cs - ci) - 2.5) < 0.15, (ci, cs)
+    assert t["shift_x"] == 2.5
+
+
+def test_simulate_capture_gain_and_offset():
+    Yi, _, _ = _ideal()
+    Y, U, V, t = tp_fixtures.simulate_capture(luma_gain=0.9, luma_offset=20)
+    expect = 64 + 0.9 * (Yi.astype(float) - 64) + 20
+    assert np.abs(Y.astype(float) - expect).max() <= 0.5
+    assert abs(t["luma_gain"] - 0.9) < 1e-9 and abs(t["black_offset"] - 20) < 1e-9
+
+
+def test_simulate_capture_setup_retained_raises_black():
+    Y, U, V, t = tp_fixtures.simulate_capture(setup_retained=True)
+    assert abs(t["luma_gain"] - 0.925) < 1e-9
+    assert abs(t["black_offset"] - 65.7) < 1e-6
+    # ideal black (64) lands near 130, ideal white (940) stays at 940
+    Yi, _, _ = _ideal()
+    assert abs(float(Y[Yi == 64].mean()) - 129.7) < 0.6
+    assert abs(float(Y[Yi == 940].mean()) - 940.0) < 0.6
+
+
+def test_simulate_capture_hard_clip():
+    Y, U, V, t = tp_fixtures.simulate_capture(
+        luma_gain=1.0, luma_offset=61, clip_low=64, clip_high=940,
+        chroma_gain=1.3, chroma_clip=(64, 963))
+    assert Y.max() == 940 and Y.min() >= 64
+    assert U.max() <= 963 and U.min() >= 64 and V.max() <= 963
+    assert t["clip_high"] == 940 and t["chroma_clip"] == [64, 963]
+
+
 TESTS = [
     test_fixture_identity_ground_truth_matches_chart_catalog,
     test_fixture_shift_updates_ground_truth_and_frame,
@@ -163,6 +252,14 @@ TESTS = [
     test_fixture_clip_bottom_invalidates_BL_BR_apexes,
     test_inject_hanging_dots_raises_hd_metric,
     test_inject_cross_color_raises_xc_metric,
+    test_simulate_capture_identity_is_ideal,
+    test_simulate_capture_vertical_shift_truncates_top,
+    test_simulate_capture_blank_bars,
+    test_simulate_capture_480_line_variants,
+    test_simulate_capture_subpixel_horizontal_shift,
+    test_simulate_capture_gain_and_offset,
+    test_simulate_capture_setup_retained_raises_black,
+    test_simulate_capture_hard_clip,
 ]
 
 
