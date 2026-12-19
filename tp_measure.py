@@ -1570,7 +1570,8 @@ def _main():
     p.add_argument("--frame", type=int, default=60, help="frame index (default 60)")
     p.add_argument("--output", required=True, help="output JSON path")
     p.add_argument("--no-overlay", action="store_true",
-                   help="skip writing the sibling _overlay.png")
+                   help="skip writing the sidecar PNGs (sample overlay and "
+                        "the crops the report shows)")
     args = p.parse_args()
     data = measure(args.capture, args.frame)
     with open(args.output, "w") as f:
@@ -1617,43 +1618,10 @@ def _main():
     for note in lv.get("headroom_notes", []):
         print(f"  note: {note}")
     if not args.no_overlay:
-        stem = os.path.splitext(args.output)[0]
-        try:
-            import tp_sample_overlay
-            import cv2
-            bgr = tp_sample_overlay.annotate(args.capture, args.output, args.frame)
-            overlay_path = stem + "_overlay.png"
-            cv2.imwrite(overlay_path, bgr)
-            print(f"wrote {overlay_path} ({bgr.shape[1]}x{bgr.shape[0]})")
-        except Exception as e:
-            print(f"WARNING: overlay PNG generation failed: {e}", file=sys.stderr)
-        try:
-            import tp_fiducial_crops
-            import cv2
-            fids_bgr = tp_fiducial_crops.build(args.capture, args.output, args.frame)
-            fids_path = stem + "_fiducials.png"
-            cv2.imwrite(fids_path, fids_bgr)
-            print(f"wrote {fids_path} ({fids_bgr.shape[1]}x{fids_bgr.shape[0]})")
-        except Exception as e:
-            print(f"WARNING: fiducial-crops PNG generation failed: {e}", file=sys.stderr)
-        try:
-            import tp_wedge_crops
-            import cv2
-            wedge_bgr = tp_wedge_crops.build(args.capture, args.output, args.frame)
-            wedge_path = stem + "_wedge.png"
-            cv2.imwrite(wedge_path, wedge_bgr)
-            print(f"wrote {wedge_path} ({wedge_bgr.shape[1]}x{wedge_bgr.shape[0]})")
-        except Exception as e:
-            print(f"WARNING: wedge-crops PNG generation failed: {e}", file=sys.stderr)
-        try:
-            import tp_radial_wedge_crops
-            import cv2
-            rw_bgr = tp_radial_wedge_crops.build(args.capture, args.output, args.frame)
-            rw_path = stem + "_radial_wedge.png"
-            cv2.imwrite(rw_path, rw_bgr)
-            print(f"wrote {rw_path} ({rw_bgr.shape[1]}x{rw_bgr.shape[0]})")
-        except Exception as e:
-            print(f"WARNING: radial-wedge-crops PNG generation failed: {e}", file=sys.stderr)
+        # The sample overlay and the crops the report shows.
+        import tp_report
+        for path in tp_report.write_sidecars(args.capture, args.output, args.frame):
+            print(f"wrote {path}")
 
 
 if __name__ == "__main__":

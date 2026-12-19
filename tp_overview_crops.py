@@ -1,10 +1,9 @@
 """tp_overview_crops: extract the row-2 burst + radial-wedge cells from
-a registered capture and produce small PNG sidecars used by the
-visual-overview table at the top of the report.
+a located capture and produce the small PNG sidecars the report shows
+beside its resolution and Y/C separation tables.
 
 Outputs (per capture, alongside the _stage2.json):
   <stem>_overview_burst_3p58.png
-  <stem>_overview_burst_4p43.png
   <stem>_overview_burst_300TVL.png
   <stem>_overview_burst_400TVL.png
   <stem>_overview_radial.png
@@ -30,13 +29,11 @@ _UPSCALE = 4
 # Region ids from tp_chart.BURST_REGIONS to crop, plus the radial wedge
 # (special-cased because it uses RADIAL_WEDGE.cell_box, not a
 # BURST_REGIONS entry).
-_BURST_IDS = ["BURST_3p58", "BURST_4p43", "BURST_300TVL_DIAG",
-              "BURST_400TVL_DIAG"]
+_BURST_IDS = ["BURST_3p58", "BURST_300TVL_DIAG", "BURST_400TVL_DIAG"]
 
 # Output filename suffixes — keep in sync with tp_compare consumers.
 _SUFFIX = {
     "BURST_3p58":        "_overview_burst_3p58.png",
-    "BURST_4p43":        "_overview_burst_4p43.png",
     "BURST_300TVL_DIAG": "_overview_burst_300TVL.png",
     "BURST_400TVL_DIAG": "_overview_burst_400TVL.png",
     "RADIAL_WEDGE":      "_overview_radial.png",

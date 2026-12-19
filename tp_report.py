@@ -8,8 +8,10 @@ Usage:
 
 Per-capture JSON is written next to the source by default (or to
 --outdir). The JSON name is `<capture_stem>_stage2.json`. Existing JSONs
-are reused unless --force is set. Sidecar overlay/fiducial PNGs are
-written alongside each JSON.
+are reused unless --force is set or they were written by an older
+tp_measure. The sidecar PNGs the report embeds (sample overlay, fiducial
+crops, frequency wedge, burst and radial-wedge crops) are written
+alongside each JSON.
 """
 
 from __future__ import annotations
@@ -35,60 +37,58 @@ def _enumerate_captures(directory: str, patterns: List[str]) -> List[str]:
     return unique
 
 
-def _write_sidecars(capture_path: str, json_path: str,
-                    frame_index: int) -> None:
-    """Generate the per-capture sidecar PNGs (overlay / fiducial crops /
-    wedge crop). Each is best-effort: failures log but don't abort."""
+def sidecar_suffixes() -> List[str]:
+    """Filename suffixes (after the JSON stem) of the sidecar PNGs."""
+    import tp_overview_crops
+    return (["_overlay.png", "_fiducials.png", "_wedge.png"]
+            + list(tp_overview_crops.output_suffixes().values()))
+
+
+def write_sidecars(capture_path: str, json_path: str,
+                   frame_index: int) -> List[str]:
+    """Write the per-capture sidecar PNGs the report embeds: the sample
+    overlay, the fiducial crops, the frequency wedge and the burst and
+    radial-wedge crops. Each is best-effort: a failure is logged and the
+    rest are still written. Returns the paths written."""
+    import cv2
     stem = os.path.splitext(json_path)[0]
+    written: List[str] = []
+
+    def save(suffix, image):
+        cv2.imwrite(stem + suffix, image)
+        written.append(stem + suffix)
+
     try:
         import tp_sample_overlay
-        import cv2
-        bgr = tp_sample_overlay.annotate(capture_path, json_path, frame_index)
-        cv2.imwrite(stem + "_overlay.png", bgr)
+        save("_overlay.png", tp_sample_overlay.annotate(capture_path, json_path, frame_index))
     except Exception as e:
         print(f"  WARNING: overlay PNG failed: {e}", file=sys.stderr)
     try:
         import tp_fiducial_crops
-        import cv2
-        fids_bgr = tp_fiducial_crops.build(capture_path, json_path, frame_index)
-        cv2.imwrite(stem + "_fiducials.png", fids_bgr)
+        save("_fiducials.png", tp_fiducial_crops.build(capture_path, json_path, frame_index))
     except Exception as e:
         print(f"  WARNING: fiducial-crops PNG failed: {e}", file=sys.stderr)
     try:
         import tp_wedge_crops
-        import cv2
-        wedge_bgr = tp_wedge_crops.build(capture_path, json_path, frame_index)
-        cv2.imwrite(stem + "_wedge.png", wedge_bgr)
+        save("_wedge.png", tp_wedge_crops.build(capture_path, json_path, frame_index))
     except Exception as e:
         print(f"  WARNING: wedge-crops PNG failed: {e}", file=sys.stderr)
     try:
-        import tp_radial_wedge_crops
-        import cv2
-        rw_bgr = tp_radial_wedge_crops.build(capture_path, json_path,
-                                             frame_index)
-        cv2.imwrite(stem + "_radial_wedge.png", rw_bgr)
-    except Exception as e:
-        print(f"  WARNING: radial-wedge-crops PNG failed: {e}",
-              file=sys.stderr)
-    try:
         import tp_overview_crops
-        import cv2
-        crops = tp_overview_crops.build(capture_path, json_path,
-                                        frame_index)
+        crops = tp_overview_crops.build(capture_path, json_path, frame_index)
         for rid, suffix in tp_overview_crops.output_suffixes().items():
-            cv2.imwrite(stem + suffix, crops[rid])
+            save(suffix, crops[rid])
     except Exception as e:
-        print(f"  WARNING: overview-crops PNGs failed: {e}",
-              file=sys.stderr)
+        print(f"  WARNING: overview-crops PNGs failed: {e}", file=sys.stderr)
+    return written
 
 
 def _ensure_json(capture_path: str, json_path: str, frame_index: int,
                  force: bool, with_overlays: bool) -> bool:
-    """Run tp_measure if needed and (re-)generate sidecar PNGs. Returns
-    True if a usable JSON exists at the end. If `force` is False and
-    the JSON already exists, the measurement is skipped but sidecars
-    are regenerated unconditionally (cheap, and lets the report pick
-    up newly-added sidecar types without forcing a full re-measure)."""
+    """Run tp_measure if needed and write the sidecar PNGs. Returns True
+    if a usable JSON exists at the end. An existing JSON is reused unless
+    `force` is set or it was written by an older tp_measure; missing
+    sidecars are written either way."""
     stem = os.path.splitext(json_path)[0]
     import tp_measure
     stale = False
@@ -117,20 +117,11 @@ def _ensure_json(capture_path: str, json_path: str, frame_index: int,
             f"registration={data['_meta']['registration']['quality_flag']}"
         )
     if with_overlays:
-        # Only regenerate sidecars that are missing (or always if force).
-        import tp_overview_crops
-        overview_needs = any(
-            not os.path.exists(stem + suffix)
-            for suffix in tp_overview_crops.output_suffixes().values()
-        )
-        needs = (force or stale
-                 or not os.path.exists(stem + "_overlay.png")
-                 or not os.path.exists(stem + "_fiducials.png")
-                 or not os.path.exists(stem + "_wedge.png")
-                 or not os.path.exists(stem + "_radial_wedge.png")
-                 or overview_needs)
-        if needs:
-            _write_sidecars(capture_path, json_path, frame_index)
+        # Sidecars are cheap: write any that are missing, and all of them
+        # after a new measurement.
+        missing = any(not os.path.exists(stem + suffix) for suffix in sidecar_suffixes())
+        if force or stale or missing:
+            write_sidecars(capture_path, json_path, frame_index)
     return True
 
 
