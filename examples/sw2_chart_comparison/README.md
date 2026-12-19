@@ -1,52 +1,62 @@
-# Example: SW2 test-chart comparison of four composite decoders
+# Example: SW2 test-chart comparison of six composite decoders
 
 Real output from the test-pattern toolchain (`tp_report.py` / `tp_measure.py` /
 `tp_compare.py`). The same Snell & Wilcox Test Chart #2 (NTSC) composite signal
-was fed through four different composite-to-digital processors, each output was
-captured as 10-bit 720x486 video, and every capture was measured against a
-software-synthesized ideal chart.
+was fed through six composite-to-digital processors, each output was captured as
+10-bit 720x486 video, and every capture was measured against a
+software-synthesized ideal chart. A seventh source, a 720x480 rip of the DVD
+version of the chart, never went through a composite decoder and serves as a
+near-ideal reference.
 
-![Top of the report: overall scores, color swatches, and frequency crops](overview.png)
+![Top of the report: the at-a-glance table](overview.png)
 
 ## What is here
 
 | File | What it is |
 |------|------------|
-| `report.html` | The full comparison report. Self-contained (images embedded, about 8 MB); download it and open it in a browser. Needs network access only for Chart.js. |
+| `report.html` | The full comparison report. Self-contained (images embedded, about 13 MB); download it and open it in a browser. Needs network access only for Chart.js; without it the tables still carry every figure. |
 | `overview.png` | Screenshot of the top of the report. |
-| `tpgSw2_composite_*_stage2.json` | The per-capture measurements the report was rendered from (one per processor). |
+| `*_stage2.json` | The per-capture measurements the report was rendered from. |
 
-The four captures are named after the processor that decoded the signal:
-`dps`, `iq`, `snellhd` and `snellld`.
+The six captures are named after the processor that decoded the signal: `dps`,
+`dvsc`, `es35v`, `iq`, `snellhd` and `snellld`. `sw2_dvdrip_sample` is the DVD
+source.
 
 ## What to look at
 
-- **Frequency response at a glance.** The `dps` and `iq` captures turn the
-  300/400 TVL diagonal gratings into rainbow cross-color and put color fringes
-  on the radial wedge; the two `snell` captures keep them black and white. That
-  is the difference between a simple decoder and a comb-filter decoder, visible
-  without reading a single number.
-- **Level diagnosis.** `snellld` shows a luma gain error of about -0.9 dB
-  (white lands near code 856 instead of 940) while its chroma is unaffected;
-  the other three are within a fraction of a dB.
-- **Overall Summary.** Each category is scored 0-100 against the ideal chart
-  and every column is sortable.
+- **Resolution separates one device from the rest.** Five captures are within
+  1.3 dB of flat at 5 MHz. `dvsc` is down 1.9 dB at 4.2 MHz and reaches -6 dB
+  at 5.3 MHz (419 TV lines).
+- **Two captures clip.** `dvsc` and `es35v` did not remove NTSC setup (black sits
+  7 to 8 IRE high) and both clip white at code 940, losing the top 4.6% and
+  6.2% of the range. `dvsc` also runs chroma 32% hot and clips it. `snellld` is 9.4%
+  dark, but nothing is clipped, so that error can be corrected afterwards.
+- **Y/C separation splits the decoders into two groups.** `dps`, `dvsc` and `iq`
+  turn the diagonal bursts into rainbows (82 to 99% of a full color) and lose
+  the luma there: 2D comb filters. `es35v` and the two `snell` decoders are
+  clean on every still pattern and show color only on the moving zone plate:
+  3D comb filters. Section 3 of the report shows the bursts as captured.
+- **Picture position is reported, not penalized.** `dvsc` sits three lines high
+  and has lost six lines at the top and bottom and ten pixels on the left;
+  `es35v` sits one line high and has lost five lines at the top. Their other
+  figures are measured on the picture that is there.
+- **Y/C delay.** Four decoders place chroma within 10 ns of luma. The two
+  component-output captures differ between color pairs (`dvsc`: -177 ns on
+  red/cyan, -53 ns on blue/yellow), which suggests separate Cb and Cr paths.
+- **The DVD source reads as it should:** flat to the end of the wedge, levels
+  within 0.5%, colors within 0.1%, no cross-color. Its Y/C separation columns
+  are marked not applicable.
 
 ## Caveats
 
-- This is a subset. Two further captures from the same session (`dvsc`, `es35v`) were
-  left out. Their pictures sit 3 lines and 1 line higher in the raster than the others,
-  and this version of the tool mis-registers a shifted picture while still reporting the
-  registration as "ok", so its numbers for them cannot be used.
-- Those two captures do have real level faults, which a manual check confirmed: both
-  retain NTSC setup (black 7 to 8 IRE high) and hard-clip white at code 940, and `dvsc`
-  also clips chroma. This report format does not yet show clipping at all.
-- The frequency-wedge figures are biased low: the measurement window is wider than the
-  wedge and its frequency labels are 0.5 MHz too high. Compare captures with each other,
-  not against an absolute bandwidth.
-- The decoder-class guess is the least mature section: it calls the two `snell`
-  captures `line_comb` but leaves `dps` and `iq` as `undetermined` even though
-  their cross-color is obvious.
+- The tolerance bands that mark each figure are mostly proposals (the appendix
+  of the report lists them with their sources). They decide a mark, not a score.
+- The decoder type is inferred from the Y/C measurements; treat it as a guess.
+- The blue/yellow Y/C delay comes from one burst of about two cycles and is less
+  certain than the red/cyan figure.
+- 2T ringing reads 2.6 to 3.0% on the DVD source and on the two `snell`
+  decoders (4.1% on `dps`), over the 2% line taken from waveform-monitor
+  graticules, so those cells carry a warning mark.
 
 ## Regenerating
 
@@ -56,9 +66,12 @@ python tp_report.py /path/to/captures/ --pattern "*.avi" \
     --outdir out/ --output out/report.html
 
 # Or re-render a report from existing measurement JSONs.
-# Sidecar PNGs written by tp_report must sit next to the JSONs for the
-# image crops and overlays to appear.
+# The sidecar PNGs written by tp_measure / tp_report must sit next to the
+# JSONs for the image crops and overlays to appear.
 python tp_compare.py out/*_stage2.json --output out/report.html
 ```
 
-Generated on 2026-12-18 from commit `6ae81ce`, frame 60 of each capture.
+Measurement files written by an older version of `tp_measure.py` are refused
+with a message; measure the capture again.
+
+Generated on 2026-12-19, frame 60 of each source.

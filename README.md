@@ -7,16 +7,16 @@ If you digitize VHS, S-VHS or other analog sources, every piece of the chain (VC
 | Toolset | Use it when | Input | Output |
 |---------|-------------|-------|--------|
 | **Quality metrics** (`quality_report.py`) | You captured the same real footage through several devices | Any set of clips of the same material | Ranked HTML report: 14 no-reference metrics, charts, A/B comparison frames |
-| **Test-chart comparison** (`tp_report.py`) | You can feed a Snell & Wilcox Test Chart #2 (NTSC) signal through each device | One capture of the chart per device | HTML report scoring color, levels, geometry, frequency response and decoder artifacts against an ideal chart |
+| **Test-chart comparison** (`tp_report.py`) | You can feed a Snell & Wilcox Test Chart #2 (NTSC) signal through each device | One capture of the chart per device | HTML report of measured quantities against the ideal chart: luma resolution, levels and clipping, Y/C separation, color, timing and picture position |
 
 The quality-metrics pipeline needs no reference: it scores what is in the picture (sharpness, detail, ringing, noise-like texture, clipping and so on) and all of its metrics are brightness-agnostic, so clips do not need to be level-matched first. The test-chart pipeline is the opposite approach: it synthesizes a perfect copy of the chart, lines each capture up against it, and reports exactly where and by how much each device deviates.
 
 ## Example Reports
 
 - **Quality metrics:** [sample report](https://digitalmacgyver.github.io/video-compare/example_report/) comparing 16 VCR/TBC configurations capturing the same source material.
-- **Test-chart comparison:** [examples/sw2_chart_comparison/](examples/sw2_chart_comparison/) compares four composite decoders on the SW2 chart. Download `report.html` from that folder to explore it.
+- **Test-chart comparison:** [examples/sw2_chart_comparison/](examples/sw2_chart_comparison/) compares six composite decoders and a DVD copy of the chart. Download `report.html` from that folder to explore it.
 
-![SW2 test-chart report: overall scores, color swatches and frequency-response crops](examples/sw2_chart_comparison/overview.png)
+![SW2 test-chart report: the at-a-glance table for seven sources](examples/sw2_chart_comparison/overview.png)
 
 ## Quick Start
 
@@ -149,7 +149,7 @@ The overall composite uses rank-based scoring: each clip is ranked 1 (best) to N
 
 ## Test-Chart Comparison (SW2)
 
-Reference-based analysis of captures of the Snell & Wilcox Test Chart #2 (NTSC version). Each capture is registered against a synthesized ideal chart and measured region by region.
+Reference-based analysis of captures of the Snell & Wilcox Test Chart #2 (NTSC version). The chart is located in each capture, every measurement is taken where the chart actually is, and the results are reported as physical quantities (MHz, TV lines, IRE, percent, dB, nanoseconds) against a synthesized ideal chart.
 
 ```bash
 # Measure every capture in a directory and render one combined report
@@ -162,25 +162,35 @@ python tp_measure.py capture.avi --output capture.json
 python tp_compare.py capture1.json capture2.json --output report.html
 ```
 
-The report covers:
+The report has no overall score. It opens with an at-a-glance table, one row per capture, each figure marked good / warning / outside against a tolerance band, and then goes through the measurements in order of importance:
 
-- **Color and grayscale:** the eight 75% color patches and four gray steps against their ideal values, plus a level diagnosis that separates gain, color-matrix and gamma errors.
-- **Geometry:** picture position, scale and shape in the raster, from the chart's triangles, registration cross and circle.
-- **Frequency response:** horizontal bursts, the frequency wedge, vertical bursts, the radial wedge and 2T pulse-and-bar response.
-- **Decoder artifacts:** cross-color, cross-luma, hanging dots, dot crawl, Y/C timing and zone-plate behavior, with a rule-based guess at the decoder type.
+1. **Luma resolution:** the response curve from the frequency wedge (1.5 to 5.5 MHz), the -3 and -6 dB points in MHz and TV lines, and the radial-wedge limit.
+2. **Luma levels and clipping:** gain, black level and linearity, whether white or black is clipped in the capture, and what a full-range source would lose at this gain.
+3. **Y/C separation:** cross-color on still and moving patterns, luma lost near the subcarrier, dot crawl and hanging dots.
+4. **Color accuracy:** saturation, hue, the error left after those are corrected, and chroma clipping.
+5. **Chroma resolution and Y/C timing:** chroma response at 0.5 / 1.0 / 1.5 MHz and the Y/C delay in nanoseconds.
+6. **Transient response:** 2T pulse width, ringing and echo.
+7. **Vertical resolution:** the 100 / 200 / 300 TVL bursts.
+8. **Picture position and active area:** where the chart sits and how many lines or pixels are missing at each edge. This is reported as fact and never graded: a capture that drops three lines is described as such and measured on the picture that is there.
+9. **Decoder guess:** notch, 2D comb, 3D comb or component, inferred from section 3.
+
+Everything after the levels is measured relative to the capture's own levels, so one gain error is counted once. Supported sources are 720x486 and 720x480, including the DVD version of the chart.
 
 | Script | Role |
 |--------|------|
 | `tp_report.py` | Directory-driven wrapper: measure all captures, write one report |
-| `tp_measure.py` | Measure one capture, write JSON and diagnostic PNGs |
+| `tp_measure.py` | Measure one capture, write JSON and the sidecar PNGs the report embeds |
 | `tp_compare.py` | Render the HTML comparison from measurement JSONs |
-| `tp_synthesize.py` | Render the ideal chart (`--output ideal.png`) |
-| `tp_chart.py` | Chart definition: region, landmark and fiducial coordinates |
-| `tp_register.py` | Landmark detection and capture-to-chart registration |
-| `tp_freq.py`, `tp_artifacts.py`, `tp_classify.py` | Frequency, artifact and decoder-class measurements |
+| `tp_locate.py` | Find the chart in the frame; report picture position and missing edges |
+| `tp_levels.py` | Luma and chroma levels, clipping and headroom |
+| `tp_freq.py` | Luma resolution, chroma resolution and Y/C delay, vertical resolution |
+| `tp_artifacts.py`, `tp_classify.py` | Y/C separation and the decoder guess |
+| `tp_tolerances.py` | The one table of tolerance bands that mark figures in the report |
+| `tp_chart.py`, `tp_synthesize.py` | Chart definition and the ideal chart (`tp_synthesize.py --output ideal.png`) |
+| `tp_register.py` | Fiducial marks and an independent check on the located position |
 | `tp_calibrate.py` | Interactive pixel inspector for calibrating chart coordinates (needs matplotlib) |
 
-Status: working, with a synthetic test suite, and exercised on a handful of real 720x486 NTSC captures. Known limitations, under active rework (see `docs/superpowers/specs/2026-12-18-sw2-analysis-architecture-review.md`): a capture whose picture is shifted by even a few lines can be mis-registered while still flagged "ok", so check the sampling-diagnostics appendix in each report; clipped white, black or chroma is not reported; the frequency-wedge response reads low; and the decoder-class guess is unreliable.
+Status: working, with synthetic test suites that check each measurement against a known answer (a filter of known response, a known shift, a known gain), and exercised on six real NTSC captures and a DVD copy of the chart. Limits to keep in mind: the tolerance bands are mostly proposals and are meant to be tuned in `tp_tolerances.py`; the decoder guess is an inference; the blue/yellow Y/C delay rests on a single burst. The design and the evidence behind it are in `docs/superpowers/specs/2026-12-18-sw2-analysis-architecture-review.md`.
 
 ## Testing
 
