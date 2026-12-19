@@ -333,6 +333,7 @@ def simulate_capture(
     blank_right: int = 0,
     blank_top: int = 0,
     blank_bottom: int = 0,
+    junk_top: int = 0,
     out_height: int = 486,
     drop_top: int = None,
     luma_gain: float = 1.0,
@@ -355,6 +356,9 @@ def simulate_capture(
     scale_x: horizontal scale about the centre of the line (x = 359.5),
         e.g. 0.9962 for the digitally stored chart.
     blank_*: samples at each edge forced to blanking level (black).
+    junk_top: the first N lines of the output raster carry something that
+        is not the chart (a vertical-interval test signal), as some
+        devices pass through.
     out_height: 486, or 480 for a cropped raster. drop_top is how many of
         the (486 - out_height) removed lines come off the top; default
         half of them.
@@ -438,13 +442,22 @@ def simulate_capture(
         U = U[drop_top:drop_top + out_height].copy()
         V = V[drop_top:drop_top + out_height].copy()
 
+    # --- non-picture lines at the top of the raster ---
+    if junk_top:
+        xs = np.arange(Y.shape[1])
+        stair = BLANK_Y10 + (xs // 60 % 6) * 110          # 6-step staircase
+        stair = np.where((xs > 400) & (xs < 660), BLANK_Y10, stair)
+        Y[:junk_top] = stair.astype(Y.dtype)[None, :]
+        U[:junk_top] = centre
+        V[:junk_top] = centre
+
     # --- noise ---
     if noise_sigma > 0:
         Y = _add_noise(Y, noise_sigma)
 
     # Chart row r lands on output row r + shift_y - drop_top. It survives
     # if that row exists and is not blanked.
-    first_out = max(0, blank_top - drop_top)
+    first_out = max(0, blank_top - drop_top, junk_top)
     last_out = min(out_height - 1, 485 - blank_bottom - drop_top)
     row_offset = shift_y - drop_top
     first_chart = max(0, first_out - row_offset)
@@ -458,6 +471,7 @@ def simulate_capture(
         "row_offset": int(row_offset),
         "blank": {"left": int(blank_left), "right": int(blank_right),
                   "top": int(blank_top), "bottom": int(blank_bottom)},
+        "junk_top": int(junk_top),
         "chart_rows_visible": [int(first_chart), int(last_chart)],
         "lines_truncated_top": int(first_chart),
         "lines_truncated_bottom": int(485 - last_chart),

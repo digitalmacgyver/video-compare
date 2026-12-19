@@ -190,7 +190,9 @@ def test_ideal_picture_box():
     # TL, TR, BL, BR
     assert corners == [(0, 0), (719, 0), (0, 485), (719, 485)]
     cb = tp_chart.CHART_BOX
-    assert approx(cb["left"], 2.37, 0.01) and approx(cb["right"], 716.01, 0.01)
+    # Blanking edges (50% points); 714 px apart = the 52.9 us active line.
+    assert approx(cb["left"], 2.2, 0.01) and approx(cb["right"], 716.2, 0.01)
+    assert approx((cb["right"] - cb["left"]) / 13.5, 52.89, 0.01)
 
 
 def test_boundary_triangles_catalog():

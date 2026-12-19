@@ -374,6 +374,17 @@ Replaces the free affine in `tp_register.py`.
 - `contaminated` is set when a self-check fails, so a misplaced window can no longer
   produce a confident number.
 
+*As built (`tp_measure.py`):* the valid picture area is not inferred from dark edges but
+from agreement with the placed ideal chart, row by row and column by column inward from
+each edge. That catches a third way of losing picture besides falling off the raster and
+being blanked: dvsc puts two lines of a test signal and a black line where chart rows 3-5
+should be. Level patches are measured by interquartile mean over five frames on the part
+of the catalogued window that is picture, kept 4 px and 1 line clear of any edge where
+picture was lost. Each colour and grey level is then one result from its two or three
+patches. Self-checks are uniformity of the window and agreement between patches. Gray
+neutrality is recorded but does not disqualify a patch: dvsc shows real chroma disturbance
+on its gray steps, which is a finding about the device, not a misplaced window.
+
 ### 5.4 Levels first
 
 - **As delivered:** black level in codes and IRE, luma gain, linearity residual after the

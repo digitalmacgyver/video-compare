@@ -245,6 +245,19 @@ def test_simulate_capture_hard_clip():
     assert t["clip_high"] == 940 and t["chroma_clip"] == [64, 963]
 
 
+def test_simulate_capture_junk_top_lines():
+    """Non-picture lines at the top of the raster replace the chart there
+    and count as truncated."""
+    Yi, _, _, _ = tp_fixtures.simulate_capture()
+    Y, U, V, truth = tp_fixtures.simulate_capture(shift_y=-3, junk_top=2)
+    assert truth["junk_top"] == 2
+    assert truth["lines_truncated_top"] == 5          # 3 off-raster + 2 replaced
+    assert not np.array_equal(Y[0], Yi[3]) and not np.array_equal(Y[1], Yi[4])
+    assert np.array_equal(Y[2], Yi[5])
+    assert (U[:2] == tp_chart.CHROMA_CENTER).all()
+    assert len(np.unique(Y[0])) >= 5                  # a staircase, not blank
+
+
 TESTS = [
     test_fixture_identity_ground_truth_matches_chart_catalog,
     test_fixture_shift_updates_ground_truth_and_frame,
@@ -263,6 +276,7 @@ TESTS = [
     test_simulate_capture_gain_and_offset,
     test_simulate_capture_setup_retained_raises_black,
     test_simulate_capture_hard_clip,
+    test_simulate_capture_junk_top_lines,
 ]
 
 

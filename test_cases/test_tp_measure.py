@@ -182,14 +182,99 @@ def test_measure_shifted_capture_reports_position_and_measures_content(tmp_dir):
     assert raster["lines_lost"] == {"top": 3, "bottom": 0}
     assert raster["lines_off_raster"]["top"] == 3
     assert raster["chart_rows_visible"] == [3, 485]
-    # Content: the grey steps and colours read as on an unshifted chart.
-    for g in data["grays"]:
-        assert abs(g["delta_y10"]) < 4.0, g
-    for t in data["tartan"]:
-        if t["id"] in ("YEL", "CYN", "GRN", "MAG"):
-            continue      # top row: partly above the raster (step 4 flags it)
-        assert max(abs(d) for d in t["delta_yuv10"]) < 6.0, t
+    # Content: every colour and grey level reads as on an unshifted chart.
+    assert [c["id"] for c in data["colors"]] == \
+        ["yellow", "cyan", "blue", "red", "magenta", "green"]
+    for c in data["colors"]:
+        assert c["status"] == "ok", c
+        assert max(abs(d) for d in c["delta_yuv10"]) < 4.0, c
+    for g in data["gray_levels"]:
+        assert g["status"] == "ok" and abs(g["delta_y10"]) < 3.0, g
+    # Per-patch detail is kept for both sets, with the frames averaged.
+    assert len(data["tartan"]) == 8 and len(data["tartan_right"]) == 8
+    assert len(data["grays"]) == 4 and len(data["grays_right"]) == 4
+    assert data["tartan"][0]["n_frames"] == 5
+    assert all(v["status"] == "ok" for v in data["region_validity"].values())
+    assert data["frequency_response"]["validity"]["status"] == "ok"
+    assert data["pulse_response"]["regions"][0]["validity"]["status"] == "ok"
     assert abs(data["luma_scale"]["slope"] - 1.0) < 0.01
+    assert abs(data["level_diagnosis"]["luma"]["gain"] - 1.0) < 0.01
+
+
+def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
+    """Top 20 lines gone, 12 px blanked at the left, two lines of other
+    content, and a 6% gain error. What can be measured is measured
+    correctly, what cannot is reported with the reason, and the level fit
+    sees only the gain error."""
+    import tp_fixtures
+    path = os.path.join(tmp_dir, "heavy.mov")
+    Y, U, V, truth = tp_fixtures.simulate_capture(
+        shift_y=-20, blank_left=12, junk_top=2, luma_gain=0.94)
+    _encode_prores(path, Y, U, V)
+    data = tp_measure.measure(path, 0)
+    assert data["_meta"]["registration"]["quality_flag"] == "ok"
+    raster = data["_meta"]["raster"]
+    assert raster["lines_lost"]["top"] == 22
+    assert raster["lines_off_raster"]["top"] == 20
+    assert raster["lines_other_content"]["top"] == 2
+    assert raster["px_lost"]["left"] == 9
+    by = {c["id"]: c for c in data["colors"]}
+    # Blue exists only in the top tartan row, which is gone.
+    assert by["blue"]["status"] == "out_of_frame"
+    assert by["blue"]["measured_yuv10"] is None
+    assert by["blue"]["reasons"] == ["top 22 chart lines missing"]
+    black = tp_chart.BLACK_Y10
+    for cid in ("yellow", "cyan", "red", "magenta", "green"):
+        c = by[cid]
+        assert c["status"] in ("ok", "partial"), c
+        want_y = black + 0.94 * (c["ideal_yuv10"][0] - black)
+        assert abs(c["measured_yuv10"][0] - want_y) < 4.0, c
+        assert abs(c["delta_yuv10"][1]) < 4.0 and abs(c["delta_yuv10"][2]) < 4.0, c
+    # Magenta's left-hand patch is half in the blanked columns: it is
+    # measured on the half that is picture, and says so.
+    mag = next(p for p in data["tartan"] if p["id"] == "MAG")
+    assert mag["status"] == "partial" and mag["coverage"] < 0.7
+    assert "left 9 px of the chart missing" in mag["reasons"]
+    assert max(abs(mag["delta_yuv10"][1]), abs(mag["delta_yuv10"][2])) < 4.0
+    for g in data["gray_levels"]:
+        want = black + 0.94 * (g["ideal_y10"] - black)
+        assert g["status"] == "ok" and abs(g["measured_y10"] - want) < 3.0, g
+    assert abs(data["luma_scale"]["slope"] - 0.94) < 0.01
+    assert abs(data["level_diagnosis"]["luma"]["gain"] - 0.94) < 0.01
+    assert abs(data["level_diagnosis"]["chroma"]["gain"] - 1.0) < 0.02
+
+
+def test_extract_frames_reads_consecutive_frames(tmp_dir):
+    """One ffmpeg pass returns the requested run of frames, in order."""
+    path = os.path.join(tmp_dir, "ramp.mov")
+    h = 486
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "yuv422p10le",
+        "-s", f"720x{h}", "-r", "30000/1001",
+        "-i", "pipe:0",
+        "-c:v", "prores_ks", "-profile:v", "3",
+        "-pix_fmt", "yuv422p10le", "-vendor", "apl0",
+        path,
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    for i in range(8):                       # frame i is flat grey 200 + 60 i
+        Y = np.full((h, 720), 200 + 60 * i, dtype="<u2")
+        C = np.full((h, 360), 512, dtype="<u2")
+        proc.stdin.write(Y.tobytes() + C.tobytes() + C.tobytes())
+    proc.stdin.close()
+    proc.wait()
+    assert proc.returncode == 0
+    frames, meta = tp_measure.extract_frames(path, 2, 4)
+    assert meta["frames_read"] == 4 and meta["frame_index"] == 2
+    levels = [float(f[0].mean()) for f in frames]
+    for i, lv in enumerate(levels):
+        assert abs(lv - (200 + 60 * (2 + i))) < 3.0, levels
+    # Asking past the end returns what there is.
+    frames, meta = tp_measure.extract_frames(path, 6, 5)
+    assert meta["frames_read"] == 2
+    Y1, U1, V1, meta1 = tp_measure.extract_frame(path, 3)
+    assert abs(float(Y1.mean()) - 380.0) < 3.0 and "frames_read" not in meta1
 
 
 def test_measure_480_line_5_1_crop(tmp_dir):
@@ -256,6 +341,204 @@ def test_sample_region_with_translation():
     yel = next(r for r in tp_chart.TARTAN_REGIONS if r["id"] == "YEL")
     measurement = tp_measure.sample_region(Y_shifted, U_shifted, V_shifted, yel, M)
     assert abs(measurement["delta_yuv10"][0]) < 5.0
+
+
+# ---------------------------------------------------------------------
+# Region validity and level patches
+# ---------------------------------------------------------------------
+
+_IDENT = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+
+def _raster_for(**kw):
+    """Locate a simulated capture; returns (canvases, affine, raster, truth)."""
+    import tp_fixtures
+    Y, U, V, truth = tp_fixtures.simulate_capture(**kw)
+    Yc, Uc, Vc, loc, _ = tp_measure.locate_and_place(Y, U, V)
+    return [(Yc, Uc, Vc)], loc["affine_matrix"], loc["raster"], truth
+
+
+def test_region_validity_statuses_and_reasons():
+    frames, M, raster, _ = _raster_for(shift_y=-8)       # top 8 lines gone
+    # Rows 4..15: usable rows start at 9 (8 lost + 1 guard line).
+    v = tp_measure.region_validity((40, 4, 16, 12), M, raster)
+    assert v["status"] == "partial"
+    assert abs(v["coverage"] - 7.0 / 12.0) < 1e-6
+    assert v["window"] == [40, 9, 56, 16]
+    assert v["reasons"] == ["top 8 chart lines missing"]
+    # Wholly inside the picture.
+    v = tp_measure.region_validity((40, 22, 16, 14), M, raster)
+    assert v["status"] == "ok" and v["coverage"] == 1.0 and v["reasons"] == []
+    # Wholly above it.
+    v = tp_measure.region_validity((40, 1, 16, 6), M, raster)
+    assert v["status"] == "out_of_frame" and v["coverage"] == 0.0
+    assert v["reasons"] == ["top 8 chart lines missing"]
+    # No raster report: everything on the canvas is picture.
+    v = tp_measure.region_validity((40, 1, 16, 6), _IDENT, None)
+    assert v["status"] == "ok"
+
+    # A blanked left edge keeps windows 4 px clear of the transition.
+    frames, M, raster, _ = _raster_for(blank_left=20)
+    v = tp_measure.region_validity((10, 60, 28, 28), M, raster)
+    assert v["status"] == "partial" and v["window"][0] == 24
+    assert v["reasons"] == ["left 17 px of the chart missing"]
+    # A nominal capture: nothing lost, no guard, nothing flagged.
+    frames, M, raster, _ = _raster_for()
+    assert tp_measure.usable_area(raster) == (0.0, 719.0, 0.0, 485.0)
+    allv = tp_measure.all_region_validity(M, raster)
+    assert len(allv) > 60
+    assert all(v["status"] == "ok" for v in allv.values()), \
+        {k: v for k, v in allv.items() if v["status"] != "ok"}
+
+
+def test_all_region_validity_flags_exactly_the_truncated_regions():
+    """Losing the top 20 lines takes out the top tartan row and nothing
+    else; losing the bottom 40 takes out row 9 and nothing else."""
+    frames, M, raster, _ = _raster_for(shift_y=-20)
+    allv = tp_measure.all_region_validity(M, raster)
+    gone = {k for k, v in allv.items() if v["status"] == "out_of_frame"}
+    assert gone == {"YEL", "CYN", "BLU", "RED",
+                    "R_RED", "R_GRN", "R_BLU", "R_CYN"}, gone
+    partial = {k for k, v in allv.items() if v["status"] == "partial"}
+    assert partial == set(), partial        # the second tartan row is intact
+
+    frames, M, raster, _ = _raster_for(blank_bottom=40)
+    allv = tp_measure.all_region_validity(M, raster)
+    not_ok = {k for k, v in allv.items() if v["status"] != "ok"}
+    # (The top edge of the row-9 blocks, rows 436..443, is still picture.)
+    row9 = {"MAG_33", "MAG_66", "MAG_100", "RED_100",
+            "YC_BURST_1p0MHZ", "YC_BURST_0p5MHZ", "YC_BURST_1p5MHZ",
+            "XL_RED_INTERIOR", "XL_MAGENTA_INTERIOR"}
+    assert not_ok == row9, not_ok ^ row9
+    assert tp_measure.worst_validity(allv, ["MAG_33", "BURST_3p58"])["status"] \
+        in ("partial", "out_of_frame")
+    assert tp_measure.worst_validity(allv, ["BURST_3p58"])["status"] == "ok"
+
+
+def test_sample_patch_exact_on_ideal_and_reports_window():
+    Y, U, V = tp_synthesize.synthesize(720, 486)
+    for r in (tp_chart.TARTAN_REGIONS + tp_chart.TARTAN_REGIONS_RIGHT
+              + tp_chart.GRAY_REGIONS + tp_chart.GRAY_REGIONS_RIGHT):
+        m = tp_measure.sample_patch([(Y, U, V)], r, _IDENT)
+        assert m["status"] == "ok" and m["coverage"] == 1.0, r["id"]
+        assert max(abs(d) for d in m["delta_yuv10"]) < 1.0, (r["id"], m["delta_yuv10"])
+        x, y, w, h = r["ideal_box"]
+        assert m["window_capture"] == [x, y, x + w, y + h]
+        assert m["nonuniform_frac_yuv"] == [0.0, 0.0, 0.0]
+        assert m["temporal_std_yuv10"] is None and m["n_frames"] == 1
+
+
+def test_sample_patch_partial_window_still_reads_true():
+    """A patch that is partly cut off is measured on what remains."""
+    frames, M, raster, _ = _raster_for(shift_y=-8)
+    yel = next(r for r in tp_chart.TARTAN_REGIONS if r["id"] == "YEL")
+    m = tp_measure.sample_patch(frames, yel, M, raster)
+    assert m["status"] == "partial" and 0.5 < m["coverage"] < 0.65
+    assert max(abs(d) for d in m["delta_yuv10"]) < 1.5, m["delta_yuv10"]
+    assert m["reasons"] == ["top 8 chart lines missing"]
+    # Entirely gone: no number at all, and a reason.
+    frames, M, raster, _ = _raster_for(shift_y=-20)
+    m = tp_measure.sample_patch(frames, yel, M, raster)
+    assert m["status"] == "out_of_frame"
+    assert m["measured_yuv10"] is None and m["delta_yuv10"] is None
+    assert m["reasons"] == ["top 20 chart lines missing"]
+
+
+def test_sample_patch_flags_a_window_that_is_not_flat():
+    """A window that straddles two patches must not produce a confident
+    number."""
+    Y, U, V = tp_synthesize.synthesize(720, 486)
+    yel = next(r for r in tp_chart.TARTAN_REGIONS if r["id"] == "YEL")
+    # Misplace the window 12 px right: 40% of it is on the cyan patch.
+    wrong = np.array([[1.0, 0.0, 12.0], [0.0, 1.0, 0.0]])
+    m = tp_measure.sample_patch([(Y, U, V)], yel, wrong)
+    assert m["status"] == "contaminated", m
+    assert "not uniform" in m["reasons"][0]
+    # A gray step misplaced onto its neighbour likewise (luma differs).
+    g2 = next(r for r in tp_chart.GRAY_REGIONS if r["id"] == "G2")
+    m = tp_measure.sample_patch([(Y, U, V)], g2, wrong)
+    assert m["status"] == "contaminated"
+    # Up to a quarter of the window being something else is tolerated,
+    # and the value is unaffected.
+    Y2 = Y.copy()
+    x, y, w, h = yel["ideal_box"]
+    Y2[y:y + h, x:x + 3] = 64
+    m = tp_measure.sample_patch([(Y2, U, V)], yel, _IDENT)
+    assert m["status"] == "ok"
+    assert abs(m["delta_yuv10"][0]) < 1.0
+    assert 0.15 < m["nonuniform_frac_yuv"][0] < 0.25
+
+
+def test_sample_patch_averages_frames_and_reports_noise():
+    import tp_fixtures
+    frames = []
+    for seed in range(5):
+        Y, U, V = tp_synthesize.synthesize(720, 486)
+        rng = np.random.default_rng(seed)
+        Y = np.clip(Y + rng.normal(0, 8.0, Y.shape), 0, 1023).astype(np.uint16)
+        frames.append((Y, U, V))
+    g3 = next(r for r in tp_chart.GRAY_REGIONS if r["id"] == "G3")
+    m = tp_measure.sample_patch(frames, g3, _IDENT)
+    assert m["n_frames"] == 5 and m["status"] == "ok"
+    assert abs(m["delta_yuv10"][0]) < 1.0
+    assert 5.0 < m["spread_yuv10"][0] < 11.0          # spatial noise, codes
+    assert 0.0 < m["temporal_std_yuv10"][0] < 2.0     # frame-to-frame
+
+
+def _fake_patch(pid, name, yuv, status="ok", coverage=1.0, reasons=()):
+    return {"id": pid, "name": name, "ideal_yuv10": [500.0, 400.0, 600.0],
+            "measured_yuv10": yuv, "status": status, "coverage": coverage,
+            "reasons": list(reasons)}
+
+
+def test_combine_colors_prefers_full_patches_and_checks_agreement():
+    a = _fake_patch("RED", "red_75", [300.0, 400.0, 800.0])
+    b = _fake_patch("RED2", "red_75", [302.0, 402.0, 799.0])
+    c = _fake_patch("R_RED", "red_75", [303.0, 399.0, 801.0], "partial", 0.6,
+                    ["top 5 chart lines missing"])
+    out = tp_measure.combine_colors([a, b, c])
+    assert len(out) == 1 and out[0]["id"] == "red"
+    red = out[0]
+    assert red["status"] == "ok" and red["reasons"] == []
+    assert red["measured_yuv10"] == [301.0, 401.0, 799.5]      # full patches only
+    assert [p["used"] for p in red["patches"]] == [True, True, False]
+    assert red["patch_range_yuv10"] == [3.0, 3.0, 2.0]         # over all usable
+
+    # Only a partial patch left: measured, marked partial, reason carried.
+    red = tp_measure.combine_colors([c])[0]
+    assert red["status"] == "partial"
+    assert red["reasons"] == ["top 5 chart lines missing"]
+    assert red["measured_yuv10"] == [303.0, 399.0, 801.0]
+
+    # Patches that disagree: flagged, because one of them is wrong.
+    d = _fake_patch("R_RED", "red_75", [340.0, 400.0, 800.0])
+    red = tp_measure.combine_colors([a, d])[0]
+    assert red["status"] == "contaminated"
+    assert "disagree by 40 codes in luma" in red["reasons"][0]
+    e = _fake_patch("R_RED", "red_75", [300.0, 430.0, 800.0])
+    red = tp_measure.combine_colors([a, e])[0]
+    assert red["status"] == "contaminated" and "chroma" in red["reasons"][0]
+
+    # Nothing measurable: no number, the reason why.
+    gone = _fake_patch("BLU", "blue_75", None, "out_of_frame", 0.0,
+                       ["top 20 chart lines missing"])
+    blue = tp_measure.combine_colors([gone])[0]
+    assert blue["status"] == "out_of_frame" and blue["measured_yuv10"] is None
+    assert blue["delta_yuv10"] is None and blue["sat_pct_vs_ideal"] is None
+    assert blue["reasons"] == ["top 20 chart lines missing"]
+    assert tp_measure._trusted([red, blue, tp_measure.combine_colors([a])[0]]) \
+        == [tp_measure.combine_colors([a])[0]]
+
+
+def test_combine_gray_levels_ignores_chroma_disagreement():
+    a = _fake_patch("G2", "gray_step_40", [414.0, 500.0, 512.0])
+    b = _fake_patch("R_G2", "gray_step_40", [416.0, 530.0, 512.0])
+    g = tp_measure.combine_gray_levels([a, b])[0]
+    assert g["id"] == "G2" and g["status"] == "ok"
+    assert g["measured_y10"] == 415.0 and g["u10"] == 515.0
+    c = _fake_patch("R_G2", "gray_step_40", [440.0, 512.0, 512.0])
+    g = tp_measure.combine_gray_levels([a, c])[0]
+    assert g["status"] == "contaminated"
 
 
 def test_pad_to_486_raises_on_oversized_height():
@@ -606,11 +889,21 @@ TESTS_TMPDIR = [
     test_measure_shifted_capture_reports_position_and_measures_content,
     test_measure_480_line_5_1_crop,
     test_measure_dvd_variant,
+    test_measure_survives_heavy_truncation_and_blanking,
+    test_extract_frames_reads_consecutive_frames,
 ]
 TESTS_NO_TMPDIR = [
     test_pad_to_486_centers_when_no_chart_found,
     test_pad_to_486_places_chart_rows_on_chart_rows,
     test_landmark_cross_check_flags_disagreement,
+    test_region_validity_statuses_and_reasons,
+    test_all_region_validity_flags_exactly_the_truncated_regions,
+    test_sample_patch_exact_on_ideal_and_reports_window,
+    test_sample_patch_partial_window_still_reads_true,
+    test_sample_patch_flags_a_window_that_is_not_flat,
+    test_sample_patch_averages_frames_and_reports_noise,
+    test_combine_colors_prefers_full_patches_and_checks_agreement,
+    test_combine_gray_levels_ignores_chroma_disagreement,
     test_sample_region_on_synthesized_identity,
     test_sample_region_with_translation,
     test_pad_to_486_raises_on_oversized_height,

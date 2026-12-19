@@ -87,13 +87,14 @@ def _line_profile(n: int, center: float) -> np.ndarray:
 
 
 def _draw_grid(Y: np.ndarray) -> None:
-    """Overlay the black grid. Vertical lines are sub-pixel sin^2 dips;
+    """Overlay the black grid and the picture's blanking edges. Vertical
+    lines are sub-pixel sin^2 dips;
     horizontal lines are centred on 54j - 0.5 and vertically soft (two
     near-black rows flanked by a half-dark and a faint row each side).
     Segments inside merged cells are left out."""
     h, w = Y.shape
     dark = np.zeros((h, w), dtype=np.float64)
-    for k in range(tp_chart.GRID_COLS + 1):
+    for k in range(1, tp_chart.GRID_COLS):        # 0 and 12 are picture edges
         prof = _line_profile(w, tp_chart.grid_x(k))
         for r in range(1, tp_chart.GRID_ROWS + 1):
             if (r, k) in tp_chart.GRID_NO_VLINE:
@@ -111,10 +112,13 @@ def _draw_grid(Y: np.ndarray) -> None:
                 for row in (int(yc - 0.5) - i, int(yc + 0.5) + i):
                     if 0 <= row < h:
                         dark[row, x0:x1] = np.maximum(dark[row, x0:x1], depth)
-    # Outside the chart is blanking.
-    x_left, _ = _px(-1.0, tp_chart.grid_x(0), w)
-    dark[:, :int(np.ceil(tp_chart.grid_x(0))) - 1] = 1.0
-    dark[:, int(np.floor(tp_chart.grid_x(tp_chart.GRID_COLS))) + 2:] = 1.0
+    # Left and right of the picture is blanking, reached through a
+    # raised-cosine edge.
+    xs = np.arange(w, dtype=np.float64)
+    hw = tp_chart.ACTIVE_EDGE_HALF_WIDTH_PX
+    inside = np.minimum(xs - tp_chart.ACTIVE_LEFT_X, tp_chart.ACTIVE_RIGHT_X - xs)
+    edge = 0.5 * (1.0 - np.sin(np.pi * np.clip(inside, -hw, hw) / (2.0 * hw)))
+    dark = np.maximum(dark, edge[None, :])
     Y[:] = np.rint(GREY - (GREY - BLACK) * dark).astype(np.uint16)
 
 

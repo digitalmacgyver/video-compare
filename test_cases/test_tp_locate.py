@@ -86,13 +86,49 @@ def test_blank_bars_are_reported_not_fitted():
     assert ra["lines_lost"]["bottom"] == t["lines_truncated_bottom"] == 6
     assert ra["lines_off_raster"]["top"] == 3 and ra["lines_blanked"]["bottom"] == 6
     assert ra["dark_edges"]["left"] == 11
-    assert 6 <= ra["px_lost"]["left"] <= 9
+    # Chart border at x = 2.0 here; columns 2..10 of the chart are gone.
+    assert ra["px_lost"]["left"] == 9
     assert ra["px_lost"]["right"] == 0
     vb = ra["valid_box"]
     assert vb["x0"] == 11 and vb["y0"] == 3 and vb["y1"] == 479
     notes = " ".join(tp_locate.describe(ra))
     assert "top 3 chart lines missing" in notes
     assert "bottom 6 chart lines missing" in notes
+
+
+def test_lines_carrying_other_content_are_not_picture():
+    """Like the dvsc capture: the picture is 3 lines high and the first
+    3 lines of the raster hold a test signal and a blank line instead of
+    the chart. Six chart lines are gone, for three different reasons."""
+    Y, U, V, t = tp_fixtures.simulate_capture(shift_y=-3, junk_top=2)
+    Y[2] = tp_fixtures.BLANK_Y10
+    r = tp_locate.locate(Y)
+    assert r["quality_flag"] == "ok", r["quality_reason"]
+    assert r["row_offset"] == -3
+    ra = r["raster"]
+    assert ra["lines_lost"]["top"] == 6, ra
+    assert ra["lines_off_raster"]["top"] == 3
+    assert ra["lines_other_content"]["top"] == 2
+    assert ra["lines_blanked"]["top"] == 1
+    assert ra["chart_rows_visible"] == [6, 485]
+    assert ra["valid_box"]["y0"] == 6.0
+    notes = " ".join(tp_locate.describe(ra))
+    assert "top 6 chart lines missing" in notes
+    assert "2 carrying other content" in notes
+
+
+def test_deep_blanking_is_measured_in_full():
+    r, _ = _loc(blank_bottom=40, blank_top=33)
+    assert r["quality_flag"] in ("ok", "degraded"), r["quality_reason"]
+    ra = r["raster"]
+    assert ra["lines_lost"] == {"top": 33, "bottom": 40}, ra["lines_lost"]
+    assert ra["lines_blanked"] == {"top": 32, "bottom": 39} or \
+        ra["lines_blanked"] == {"top": 33, "bottom": 40}
+    assert ra["chart_rows_visible"] == [33, 445]
+    r, _ = _loc(blank_left=70, blank_right=45)
+    ra = r["raster"]
+    assert ra["valid_box"]["x0"] == 70.0 and ra["valid_box"]["x1"] == 674.0
+    assert ra["px_lost"] == {"left": 67, "right": 42}, ra["px_lost"]
 
 
 def test_blank_top_lines_like_es35v():
@@ -196,10 +232,10 @@ def test_raster_report_units_and_valid_box():
     assert abs(ra["shift_x_ns"] - ra["shift_x_px"] / 13.5 * 1000.0) < 1e-6
     assert abs(ra["shift_x_ns"] - 200.0) < 8.0
     assert ra["dark_edges"]["left"] == 14
-    assert ra["px_lost"]["left"] >= 7
+    assert ra["px_lost"]["left"] == 9          # picture starts at column 5
     assert ra["valid_box"]["x0"] == 14.0 and ra["valid_box"]["x1"] == 719.0
     assert ra["chart_cols_visible"][0] > tp_chart.CHART_BOX["left"] + 6
-    assert any("left" in n and "blanked" in n for n in tp_locate.describe(ra))
+    assert any("left 9 px of the chart missing" in n for n in tp_locate.describe(ra))
     assert any("right" in n for n in tp_locate.describe(ra))   # 2.7 px right
 
 
@@ -210,6 +246,8 @@ TESTS = [
     test_horizontal_scale_is_recovered,
     test_480_line_rasters_all_conventions,
     test_blank_bars_are_reported_not_fitted,
+    test_lines_carrying_other_content_are_not_picture,
+    test_deep_blanking_is_measured_in_full,
     test_blank_top_lines_like_es35v,
     test_levels_do_not_affect_location,
     test_noise_and_blur_tolerated,

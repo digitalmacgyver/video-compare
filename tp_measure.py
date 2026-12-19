@@ -24,17 +24,8 @@ import tp_register
 _TOOL_VERSION = "tp_measure 0.1"
 
 
-def extract_frame(
-    capture_path: str, frame_index: int = 60,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
-    """Decode a single yuv422p10le frame from `capture_path` at `frame_index`.
-
-    Uses ffmpeg with NO deinterlace filter: interlaced sources are weaved
-    (lines as-stored).
-    """
-    width, height = common.probe_video(capture_path)
-
-    # Probe field order to detect unexpected progressive sources.
+def _probe_stream(capture_path: str) -> Tuple[str, str]:
+    """(field_order, codec_name) of the first video stream."""
     probe_cmd = [
         "ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=field_order,codec_name",
@@ -49,32 +40,56 @@ def extract_frame(
             field_order = v.strip() or "unknown"
         elif k == "codec_name":
             codec_name = v.strip() or "unknown"
+    return field_order, codec_name
 
+
+def extract_frames(
+    capture_path: str, frame_index: int = 60, n_frames: int = 1,
+) -> Tuple[list, Dict[str, Any]]:
+    """Decode up to `n_frames` consecutive yuv422p10le frames starting at
+    `frame_index`, in one ffmpeg pass. Returns ([(Y, U, V), ...], meta).
+    Fewer frames are returned when the file ends early; at least one is
+    required.
+
+    Uses ffmpeg with NO deinterlace filter: interlaced sources are weaved
+    (lines as-stored).
+    """
+    width, height = common.probe_video(capture_path)
+    field_order, codec_name = _probe_stream(capture_path)
+    first = int(frame_index)
+    last = first + max(1, int(n_frames)) - 1
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error",
         "-i", capture_path,
-        "-vf", f"select=eq(n\\,{int(frame_index)})",
-        "-frames:v", "1",
+        "-vf", f"select=between(n\\,{first}\\,{last})",
+        "-vsync", "0",
+        "-frames:v", str(last - first + 1),
         "-f", "rawvideo", "-pix_fmt", "yuv422p10le",
         "pipe:1",
     ]
     raw = subprocess.check_output(cmd)
     y_size = width * height
     u_size = (width // 2) * height
-    expected = (y_size + u_size + u_size) * 2
-    if len(raw) != expected:
+    frame_bytes = (y_size + u_size + u_size) * 2
+    got = len(raw) // frame_bytes
+    if got < 1 or len(raw) % frame_bytes:
         raise RuntimeError(
-            f"ffmpeg returned {len(raw)} bytes; expected {expected} "
-            f"for {width}x{height} yuv422p10le"
+            f"ffmpeg returned {len(raw)} bytes; expected a multiple of "
+            f"{frame_bytes} for {width}x{height} yuv422p10le"
         )
-    arr = np.frombuffer(raw, dtype=np.uint16)
-    Y = arr[:y_size].reshape(height, width).copy()
-    U = arr[y_size:y_size + u_size].reshape(height, width // 2).copy()
-    V = arr[y_size + u_size:].reshape(height, width // 2).copy()
+    frames = []
+    for i in range(got):
+        arr = np.frombuffer(raw, dtype=np.uint16, count=frame_bytes // 2,
+                            offset=i * frame_bytes)
+        Y = arr[:y_size].reshape(height, width).copy()
+        U = arr[y_size:y_size + u_size].reshape(height, width // 2).copy()
+        V = arr[y_size + u_size:].reshape(height, width // 2).copy()
+        frames.append((Y, U, V))
 
     meta: Dict[str, Any] = {
         "capture": capture_path,
-        "frame_index": int(frame_index),
+        "frame_index": first,
+        "frames_read": got,
         "raster_in": [width, height],
         "field_order": field_order,
         "codec_name": codec_name,
@@ -84,6 +99,16 @@ def extract_frame(
             "pix_fmt": "yuv422p10le",
         },
     }
+    return frames, meta
+
+
+def extract_frame(
+    capture_path: str, frame_index: int = 60,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Decode a single yuv422p10le frame from `capture_path` at `frame_index`."""
+    frames, meta = extract_frames(capture_path, frame_index, 1)
+    meta.pop("frames_read", None)
+    Y, U, V = frames[0]
     return Y, U, V, meta
 
 
@@ -137,64 +162,435 @@ def _apply_affine(M: np.ndarray, x: float, y: float) -> Tuple[float, float]:
     return float(a * x + b * y + tx), float(c * x + d * y + ty)
 
 
+# =====================================================================
+# Region validity
+# =====================================================================
+#
+# A measurement window is only as good as the picture under it. The
+# raster report says which chart rows and capture columns hold chart
+# picture; every region is checked against that before it is measured.
+#
+#   ok            the whole window is picture
+#   partial       part of the window is picture; level patches are
+#                 measured on that part, other features are flagged
+#   out_of_frame  none of it is picture (or too little to measure)
+#   contaminated  the window is picture but fails a self-check, so its
+#                 number is not to be trusted
+
+# Next to an edge where picture was lost, stay clear of the transition
+# (overshoot, and chroma that takes several pixels to settle).
+EDGE_GUARD_PX = 4.0
+EDGE_GUARD_LINES = 1.0
+MIN_PATCH_COVERAGE = 0.25
+MIN_PATCH_PIXELS = 24
+
+
+def usable_area(raster: Optional[Dict[str, Any]]) -> Tuple[float, float, float, float]:
+    """Inclusive canvas bounds (x0, x1, y0, y1) that measurements may use.
+    With no raster report the whole canvas is usable."""
+    if not raster:
+        return 0.0, 719.0, 0.0, 485.0
+    vb = raster["valid_box"]
+    x0 = vb["x0"] + (EDGE_GUARD_PX if raster["px_lost"]["left"] else 0.0)
+    x1 = vb["x1"] - (EDGE_GUARD_PX if raster["px_lost"]["right"] else 0.0)
+    y0 = vb["y0"] + (EDGE_GUARD_LINES if raster["lines_lost"]["top"] else 0.0)
+    y1 = vb["y1"] - (EDGE_GUARD_LINES if raster["lines_lost"]["bottom"] else 0.0)
+    return x0, x1, y0, y1
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def region_validity(box, affine, raster: Optional[Dict[str, Any]],
+                    min_coverage: float = MIN_PATCH_COVERAGE) -> Dict[str, Any]:
+    """Check a region against the picture the capture actually holds.
+
+    box is (x, y, w, h) in chart coordinates; affine maps chart to canvas.
+    Returns status, coverage (fraction of the window that is usable
+    picture), reasons (plain language, one per edge that cuts it) and
+    window = [x0, y0, x1, y1], the usable part in canvas pixels (end
+    exclusive)."""
+    import math
+    x, y, w, h = box
+    M = np.asarray(affine, dtype=np.float64)
+    cx0 = int(round(M[0, 0] * x + M[0, 2]))
+    cx1 = cx0 + max(1, int(round(M[0, 0] * w)))
+    cy0 = int(round(M[1, 1] * y + M[1, 2]))
+    cy1 = cy0 + max(1, int(round(M[1, 1] * h)))
+    ax0, ax1, ay0, ay1 = usable_area(raster)
+    ux0 = max(cx0, int(math.ceil(ax0)))
+    ux1 = min(cx1, int(math.floor(ax1)) + 1)
+    uy0 = max(cy0, int(math.ceil(ay0)))
+    uy1 = min(cy1, int(math.floor(ay1)) + 1)
+    area = (cx1 - cx0) * (cy1 - cy0)
+    usable = max(0, ux1 - ux0) * max(0, uy1 - uy0)
+    coverage = usable / area if area else 0.0
+
+    reasons = []
+    if raster:
+        lost, px = raster["lines_lost"], raster["px_lost"]
+        if uy0 > cy0 or (usable == 0 and cy1 - 1 < ay0):
+            reasons.append(f"top {_plural(lost['top'], 'chart line')} missing")
+        if uy1 < cy1 or (usable == 0 and cy0 > ay1):
+            reasons.append(f"bottom {_plural(lost['bottom'], 'chart line')} missing")
+        if ux0 > cx0 or (usable == 0 and cx1 - 1 < ax0):
+            reasons.append(f"left {px['left']} px of the chart missing")
+        if ux1 < cx1 or (usable == 0 and cx0 > ax1):
+            reasons.append(f"right {px['right']} px of the chart missing")
+
+    if usable == 0 or coverage < min_coverage:
+        status = "out_of_frame"
+        if usable and not reasons:
+            reasons.append("too little of the region is in the picture")
+    elif coverage < 0.999:
+        status = "partial"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "coverage": float(coverage),
+        "reasons": reasons,
+        "window": [int(ux0), int(uy0), int(max(ux0, ux1)), int(max(uy0, uy1))],
+    }
+
+
+def _region_box(region: Dict[str, Any]):
+    """The (x, y, w, h) a region is measured in."""
+    for key in ("ideal_box", "sample_box", "box", "sample_strip", "cell_box",
+                "travel_box"):
+        if key in region:
+            box = region[key]
+            if isinstance(box, dict):
+                return (box["x"], box["y"], box["width"], box["height"])
+            return tuple(box)
+    if "extent" in region:
+        xl, yt, xr, yb = region["extent"]
+        return (xl, yt, xr - xl, yb - yt)
+    raise KeyError(f"region {region.get('id')} has no box")
+
+
+def all_region_validity(affine, raster) -> Dict[str, Dict[str, Any]]:
+    """Validity of every catalogued measurement region, by id."""
+    out: Dict[str, Dict[str, Any]] = {}
+    groups = (
+        tp_chart.TARTAN_REGIONS, tp_chart.TARTAN_REGIONS_RIGHT,
+        tp_chart.GRAY_REGIONS, tp_chart.GRAY_REGIONS_RIGHT,
+        tp_chart.BURST_REGIONS, tp_chart.VERTICAL_BURST_REGIONS,
+        tp_chart.CHROMA_STAIRCASE_REGIONS, [tp_chart.RED_BLOCK],
+        tp_chart.PULSE_REGIONS, tp_chart.PLUGE_REGIONS,
+        [tp_chart.RADIAL_WEDGE], tp_chart.ARTIFACT_REGIONS,
+        [dict(tp_chart.ZONE_PLATE, id="ZONE_PLATE")],
+    )
+    for group in groups:
+        for region in group:
+            v = region_validity(_region_box(region), affine, raster,
+                                min_coverage=0.0)
+            v.pop("window")
+            out[region["id"]] = v
+    return out
+
+
+def worst_validity(validity: Dict[str, Dict[str, Any]], ids) -> Dict[str, Any]:
+    """Summarise several regions' validity: the worst status, the lowest
+    coverage and the union of reasons."""
+    order = {"ok": 0, "partial": 1, "out_of_frame": 2}
+    status, coverage, reasons = "ok", 1.0, []
+    for rid in ids:
+        v = validity.get(rid)
+        if v is None:
+            continue
+        if order[v["status"]] > order[status]:
+            status = v["status"]
+        coverage = min(coverage, v["coverage"])
+        for r in v["reasons"]:
+            if r not in reasons:
+                reasons.append(r)
+    return {"status": status, "coverage": float(coverage), "reasons": reasons}
+
+
+# =====================================================================
+# Level patches (tartan colours and gray steps)
+# =====================================================================
+#
+# Each patch is flat, so the measurement is simple; what matters is that
+# it cannot be quietly wrong. The window is the catalogued inset of the
+# patch, clipped to the usable picture. The value is the interquartile
+# mean (immune to a quarter of the window being something else), averaged
+# over several frames. Self-checks then decide whether to trust it:
+#
+#   uniformity  the window must be one flat population
+#   agreement   the chart carries every colour and grey level two or
+#               three times (left and right sets); they must agree
+
+NONUNIFORM_Y_CODES = 16.0     # a pixel this far from the median is "other"
+NONUNIFORM_C_CODES = 24.0
+MAX_NONUNIFORM_Y = 0.25       # more than this fraction of "other": not flat
+MAX_NONUNIFORM_C = 0.40
+PATCH_AGREE_Y = 12.0          # codes between patches of the same colour
+PATCH_AGREE_C = 16.0
+N_LEVEL_FRAMES = 5
+
+
+def _iqm(a: np.ndarray) -> float:
+    """Interquartile mean."""
+    v = np.sort(np.asarray(a, dtype=np.float64).ravel())
+    k = v.size // 4
+    return float(v[k:v.size - k].mean())
+
+
+def _robust_sd(a: np.ndarray) -> float:
+    v = np.asarray(a, dtype=np.float64).ravel()
+    return 1.4826 * float(np.median(np.abs(v - np.median(v))))
+
+
+def _nonuniform(a: np.ndarray, limit: float) -> float:
+    v = np.asarray(a, dtype=np.float64).ravel()
+    return float((np.abs(v - np.median(v)) > limit).mean())
+
+
+def _saturation_pct(measured, expected) -> Optional[float]:
+    c = tp_chart.CHROMA_CENTER
+    ideal = ((expected[1] - c) ** 2 + (expected[2] - c) ** 2) ** 0.5
+    if ideal <= 1e-6:
+        return None
+    got = ((measured[1] - c) ** 2 + (measured[2] - c) ** 2) ** 0.5
+    return float(got / ideal * 100.0)
+
+
+def sample_patch(frames, region: Dict[str, Any], affine,
+                 raster: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Measure one level patch.
+
+    frames is a list of (Y, U, V) canvases (one or more frames of the
+    same capture); affine maps chart to canvas coords; raster is the
+    locator's raster report (None = the whole canvas is picture).
+    """
+    e = region["expected"]
+    expected = [e["y10"], e["u10"], e["v10"]]
+    v = region_validity(region["ideal_box"], affine, raster)
+    x0, y0, x1, y1 = v["window"]
+    out: Dict[str, Any] = {
+        "id": region["id"],
+        "name": region["name"],
+        "ideal_yuv10": expected,
+        "measured_yuv10": None,
+        "delta_yuv10": None,
+        "sat_pct_vs_ideal": None,
+        "status": v["status"],
+        "coverage": v["coverage"],
+        "reasons": list(v["reasons"]),
+        "patch_size_px": [x1 - x0, y1 - y0],
+        "window_capture": [x0, y0, x1, y1],
+        "patch_center_capture_xy": [(x0 + x1 - 1) / 2.0, (y0 + y1 - 1) / 2.0],
+        "n_frames": 0,
+        "spread_yuv10": None,
+        "nonuniform_frac_yuv": None,
+        "temporal_std_yuv10": None,
+    }
+    # Chroma is co-sited with even luma samples.
+    c0 = (x0 + 1) // 2
+    c1 = (x1 - 1) // 2 + 1
+    if (v["status"] == "out_of_frame" or (x1 - x0) * (y1 - y0) < MIN_PATCH_PIXELS
+            or c1 <= c0):
+        out["status"] = "out_of_frame"
+        if not out["reasons"]:
+            out["reasons"].append("too little of the region is in the picture")
+        return out
+
+    means, spreads, nonuni = [], [], []
+    for Y, U, V in frames:
+        yp = Y[y0:y1, x0:x1]
+        up = U[y0:y1, c0:c1]
+        vp = V[y0:y1, c0:c1]
+        means.append([_iqm(yp), _iqm(up), _iqm(vp)])
+        spreads.append([_robust_sd(yp), _robust_sd(up), _robust_sd(vp)])
+        nonuni.append([_nonuniform(yp, NONUNIFORM_Y_CODES),
+                       _nonuniform(up, NONUNIFORM_C_CODES),
+                       _nonuniform(vp, NONUNIFORM_C_CODES)])
+    means = np.asarray(means)
+    measured = [float(x) for x in means.mean(axis=0)]
+    out["measured_yuv10"] = measured
+    out["delta_yuv10"] = [measured[i] - expected[i] for i in range(3)]
+    out["sat_pct_vs_ideal"] = _saturation_pct(measured, expected)
+    out["n_frames"] = len(frames)
+    out["spread_yuv10"] = [float(x) for x in np.median(np.asarray(spreads), axis=0)]
+    out["nonuniform_frac_yuv"] = [float(x) for x in np.median(np.asarray(nonuni), axis=0)]
+    if len(frames) > 1:
+        out["temporal_std_yuv10"] = [float(x) for x in means.std(axis=0)]
+
+    # Self-check: one flat population. For a gray step only luma is the
+    # measurement; chroma disturbance there is reported, not disqualifying.
+    ny, nu, nv = out["nonuniform_frac_yuv"]
+    is_gray = region.get("kind") == "gray_step"
+    if ny > MAX_NONUNIFORM_Y:
+        out["status"] = "contaminated"
+        out["reasons"].append(
+            f"window is not uniform: {ny * 100:.0f}% of luma samples differ")
+    elif not is_gray and max(nu, nv) > MAX_NONUNIFORM_C:
+        out["status"] = "contaminated"
+        out["reasons"].append(
+            f"window is not uniform: {max(nu, nv) * 100:.0f}% of chroma samples differ")
+    return out
+
+
 def sample_region(
     Y: np.ndarray, U: np.ndarray, V: np.ndarray,
     region: Dict[str, Any], affine: np.ndarray,
+    raster: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Sample the centre window of `region` from a registered capture.
+    """Measure one level patch from a single frame (see sample_patch)."""
+    return sample_patch([(Y, U, V)], region, affine, raster)
 
-    `affine` maps ideal coords -> capture coords (2x3, applied as
-    [a, b, tx; c, d, ty]).
-    """
-    x, y, w, h = region["ideal_box"]
-    cx_ideal = x + w / 2.0
-    cy_ideal = y + h / 2.0
-    cx_cap, cy_cap = _apply_affine(affine, cx_ideal, cy_ideal)
 
-    size_frac = float(region["sample"]["size_frac"])
-    half_w = max(1, int(round(w * size_frac / 2.0)))
-    half_h = max(1, int(round(h * size_frac / 2.0)))
-
-    x0 = max(0, int(round(cx_cap)) - half_w)
-    x1 = min(Y.shape[1], int(round(cx_cap)) + half_w)
-    y0 = max(0, int(round(cy_cap)) - half_h)
-    y1 = min(Y.shape[0], int(round(cy_cap)) + half_h)
-
-    y_patch = Y[y0:y1, x0:x1].astype(np.float64)
-    # Chroma subsampled: x is at 2x luma resolution.
-    cx0, cx1 = x0 // 2, max(x0 // 2 + 1, x1 // 2)
-    u_patch = U[y0:y1, cx0:cx1].astype(np.float64)
-    v_patch = V[y0:y1, cx0:cx1].astype(np.float64)
-
-    measured = (
-        float(y_patch.mean()) if y_patch.size else float("nan"),
-        float(u_patch.mean()) if u_patch.size else float("nan"),
-        float(v_patch.mean()) if v_patch.size else float("nan"),
-    )
-    e = region["expected"]
-    delta = (
-        measured[0] - e["y10"],
-        measured[1] - e["u10"],
-        measured[2] - e["v10"],
-    )
-
-    # Saturation as ratio of chroma-magnitude vs ideal.
-    measured_chroma = ((measured[1] - tp_chart.CHROMA_CENTER) ** 2
-                       + (measured[2] - tp_chart.CHROMA_CENTER) ** 2) ** 0.5
-    ideal_chroma = ((e["u10"] - tp_chart.CHROMA_CENTER) ** 2
-                    + (e["v10"] - tp_chart.CHROMA_CENTER) ** 2) ** 0.5
-    sat_pct = (measured_chroma / ideal_chroma * 100.0) if ideal_chroma > 1e-6 else None
-
-    return {
-        "id": region["id"],
-        "name": region["name"],
-        "ideal_yuv10": [e["y10"], e["u10"], e["v10"]],
-        "measured_yuv10": list(measured),
-        "delta_yuv10": list(delta),
-        "sat_pct_vs_ideal": sat_pct,
-        "patch_size_px": [x1 - x0, y1 - y0],
-        "patch_center_capture_xy": [cx_cap, cy_cap],
+def _gray_entry(patch: Dict[str, Any]) -> Dict[str, Any]:
+    """Reshape a sampled gray-step patch into the gray-list form."""
+    m = patch["measured_yuv10"]
+    out = {
+        "id": patch["id"],
+        "name": patch["name"],
+        "ideal_y10": patch["ideal_yuv10"][0],
+        "measured_y10": None if m is None else m[0],
+        "delta_y10": None if m is None else m[0] - patch["ideal_yuv10"][0],
+        "u10": None if m is None else m[1],
+        "v10": None if m is None else m[2],
     }
+    for key in ("status", "coverage", "reasons", "patch_size_px",
+                "window_capture", "n_frames", "spread_yuv10",
+                "nonuniform_frac_yuv", "temporal_std_yuv10"):
+        out[key] = patch[key]
+    return out
+
+
+def _combine_patches(patches: list, gray: bool) -> Dict[str, Any]:
+    """One result for a colour (or grey level) from all its patches.
+
+    Fully visible patches are preferred to partial ones. When the
+    patches used disagree by more than noise the result is flagged
+    contaminated: something is wrong with at least one of them and
+    there is no telling which."""
+    usable = [p for p in patches
+              if p["measured_yuv10"] is not None
+              and p["status"] in ("ok", "partial")]
+    full = [p for p in usable if p["status"] == "ok"]
+    used = full or usable
+    reasons: list = []
+    measured = None
+    spread = None
+    if used:
+        vals = np.asarray([p["measured_yuv10"] for p in used])
+        measured = [float(x) for x in vals.mean(axis=0)]
+        status = "ok" if full else "partial"
+        if len(usable) > 1:
+            allv = np.asarray([p["measured_yuv10"] for p in usable])
+            spread = [float(x) for x in (allv.max(axis=0) - allv.min(axis=0))]
+            if spread[0] > PATCH_AGREE_Y:
+                status = "contaminated"
+                reasons.append(f"patches disagree by {spread[0]:.0f} codes in luma")
+            elif not gray and max(spread[1:]) > PATCH_AGREE_C:
+                status = "contaminated"
+                reasons.append(
+                    f"patches disagree by {max(spread[1:]):.0f} codes in chroma")
+        if status == "partial":
+            for p in used:
+                for r in p["reasons"]:
+                    if r not in reasons:
+                        reasons.append(r)
+    else:
+        # Nothing usable: say why, from the patches themselves.
+        status = ("contaminated"
+                  if any(p["status"] == "contaminated" for p in patches)
+                  else "out_of_frame")
+        for p in patches:
+            for r in p["reasons"]:
+                if r not in reasons:
+                    reasons.append(r)
+    return {
+        "measured_yuv10": measured,
+        "status": status,
+        "reasons": reasons,
+        "patch_range_yuv10": spread,
+        "patches": [{"id": p["id"], "status": p["status"],
+                     "coverage": p["coverage"], "used": p in used}
+                    for p in patches],
+    }
+
+
+def combine_colors(patches: list) -> list:
+    """Group sampled tartan patches (both sets) by colour."""
+    out = []
+    names = []
+    for p in patches:
+        if p["name"] not in names:
+            names.append(p["name"])
+    for name in names:
+        group = [p for p in patches if p["name"] == name]
+        c = _combine_patches(group, gray=False)
+        ideal = group[0]["ideal_yuv10"]
+        m = c["measured_yuv10"]
+        out.append({
+            "id": name.rsplit("_", 1)[0],
+            "name": name,
+            "ideal_yuv10": ideal,
+            "measured_yuv10": m,
+            "delta_yuv10": None if m is None else [m[i] - ideal[i] for i in range(3)],
+            "sat_pct_vs_ideal": None if m is None else _saturation_pct(m, ideal),
+            "status": c["status"],
+            "reasons": c["reasons"],
+            "patch_range_yuv10": c["patch_range_yuv10"],
+            "patches": c["patches"],
+        })
+    return out
+
+
+def combine_gray_levels(patches: list) -> list:
+    """Group sampled gray-step patches (both sets) by level; ids G1..G4."""
+    out = []
+    for step in (1, 2, 3, 4):
+        name = f"gray_step_{step * 20}"
+        group = [p for p in patches if p["name"] == name]
+        if not group:
+            continue
+        c = _combine_patches(group, gray=True)
+        ideal = group[0]["ideal_yuv10"]
+        m = c["measured_yuv10"]
+        out.append({
+            "id": f"G{step}",
+            "name": name,
+            "ideal_y10": ideal[0],
+            "measured_y10": None if m is None else m[0],
+            "delta_y10": None if m is None else m[0] - ideal[0],
+            "u10": None if m is None else m[1],
+            "v10": None if m is None else m[2],
+            "status": c["status"],
+            "reasons": c["reasons"],
+            "patch_range_yuv10": c["patch_range_yuv10"],
+            "patches": c["patches"],
+        })
+    return out
+
+
+def _attach_validity(block, validity: Dict[str, Dict[str, Any]]) -> None:
+    """Add a `validity` entry to each region of a measurement block
+    (regions as a dict keyed by id, or a list of dicts with ids), and a
+    block-level summary of the worst case."""
+    if not isinstance(block, dict) or "regions" not in block:
+        return
+    regions = block["regions"]
+    items = (regions.items() if isinstance(regions, dict)
+             else [(r.get("id"), r) for r in regions])
+    ids = []
+    for rid, entry in items:
+        if isinstance(entry, dict) and rid in validity:
+            entry["validity"] = validity[rid]
+            ids.append(rid)
+    block["validity"] = worst_validity(validity, ids)
+
+
+def _trusted(entries: list) -> list:
+    """Entries whose numbers may be used in a fit."""
+    return [e for e in entries or []
+            if e.get("status", "ok") in ("ok", "partial")]
 
 
 import hashlib
@@ -239,6 +635,8 @@ def fit_gray_ramp(grays: list) -> Dict[str, Any]:
         if gid not in by_id:
             return None
         g = by_id[gid]
+        if g.get("measured_y10") is None:
+            return None
         pairs.append((g["ideal_y10"], g["measured_y10"]))
     xs = [p[0] for p in pairs]
     ys = [p[1] for p in pairs]
@@ -1002,7 +1400,8 @@ YC_TIMING_BURST_IDS = ("YC_BURST_0p5MHZ", "YC_BURST_1p0MHZ",
 
 def measure_yc_timing(capture_path: str, frame_index: int,
                       affine, n_frames: int = 3,
-                      row_offset: Optional[int] = None) -> Dict[str, Any]:
+                      row_offset: Optional[int] = None,
+                      frames: Optional[list] = None) -> Dict[str, Any]:
     """Sample the three YC chroma bursts across `n_frames` successive
     frames and produce the metrics the report needs:
 
@@ -1024,15 +1423,19 @@ def measure_yc_timing(capture_path: str, frame_index: int,
     """
     import math
     import tp_freq
-    frames = []
-    for delta in range(n_frames):
-        try:
-            Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
-                                                   frame_index + delta)
-            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
-            frames.append((Yp, Up, Vp))
-        except Exception:
-            break
+    if frames is not None:
+        # Canvases already read by the caller.
+        frames = list(frames[:n_frames])
+    else:
+        frames = []
+        for delta in range(n_frames):
+            try:
+                Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
+                                                       frame_index + delta)
+                Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
+                frames.append((Yp, Up, Vp))
+            except Exception:
+                break
     if not frames:
         return {"regions": [], "summary": {}}
 
@@ -1232,7 +1635,8 @@ def measure_vertical_response(Y, affine) -> Dict[str, Any]:
 
 def measure_zone_plate(capture_path: str, frame_index: int,
                        affine, n_frames: int = 3,
-                       row_offset: Optional[int] = None) -> Dict[str, Any]:
+                       row_offset: Optional[int] = None,
+                       frames: Optional[list] = None) -> Dict[str, Any]:
     """Measure chroma RMS over the moving-zone-plate region (cells
     3..6, 4..9) and average across `n_frames` successive frames.
 
@@ -1255,12 +1659,17 @@ def measure_zone_plate(capture_path: str, frame_index: int,
     threshold = 15.0  # matches tp_artifacts.THRESHOLDS["T_zp_threshold"]
     per_frame = []
     for delta in range(n_frames):
-        try:
-            Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
-                                                   frame_index + delta)
-            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
-        except Exception:
-            break
+        if frames is not None:
+            if delta >= len(frames):
+                break
+            Yp, Up, Vp = frames[delta]
+        else:
+            try:
+                Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
+                                                       frame_index + delta)
+                Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
+            except Exception:
+                break
         bx, by, bw, bh = box_cap
         x0 = max(0, bx); y0 = max(0, by)
         x1 = min(Yp.shape[1], bx + bw); y1 = min(Yp.shape[0], by + bh)
@@ -1375,7 +1784,8 @@ def locate_and_place(Y, U, V):
 
 
 def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
-    Y, U, V, meta = extract_frame(capture_path, frame_index)
+    raw_frames, meta = extract_frames(capture_path, frame_index, N_LEVEL_FRAMES)
+    Y, U, V = raw_frames[0]
 
     if meta["progressive_warning"]:
         print(
@@ -1425,26 +1835,32 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     }
     reg = {"quality_flag": flag}
 
-    tartan = [sample_region(Y_p, U_p, V_p, r, M) for r in tp_chart.TARTAN_REGIONS]
-    grays_raw = [sample_region(Y_p, U_p, V_p, r, M) for r in tp_chart.GRAY_REGIONS]
-    grays = []
-    for r, raw in zip(tp_chart.GRAY_REGIONS, grays_raw):
-        grays.append({
-            "id": r["id"],
-            "name": r["name"],
-            "ideal_y10": r["expected"]["y10"],
-            "measured_y10": raw["measured_yuv10"][0],
-            "delta_y10": raw["delta_yuv10"][0],
-            "u10": raw["measured_yuv10"][1],
-            "v10": raw["measured_yuv10"][2],
-            "patch_size_px": raw["patch_size_px"],
-        })
+    # The chart is static, so every frame read sits on the same canvas.
+    frames = [(Y_p, U_p, V_p)]
+    for Yr, Ur, Vr in raw_frames[1:]:
+        Yc, Uc, Vc, _ = pad_to_486(Yr, Ur, Vr, row_offset)
+        frames.append((Yc, Uc, Vc))
+    raster = loc["raster"]
+    validity = all_region_validity(M, raster)
+
+    # Level patches: both sets, several frames, then one result per colour
+    # and per grey level.
+    tartan = [sample_patch(frames, r, M, raster) for r in tp_chart.TARTAN_REGIONS]
+    tartan_right = [sample_patch(frames, r, M, raster)
+                    for r in tp_chart.TARTAN_REGIONS_RIGHT]
+    gray_patches = [sample_patch(frames, r, M, raster) for r in tp_chart.GRAY_REGIONS]
+    gray_patches_right = [sample_patch(frames, r, M, raster)
+                          for r in tp_chart.GRAY_REGIONS_RIGHT]
+    grays = [_gray_entry(p) for p in gray_patches]
+    grays_right = [_gray_entry(p) for p in gray_patches_right]
+    colors = combine_colors(tartan + tartan_right)
+    gray_levels = combine_gray_levels(gray_patches + gray_patches_right)
 
     meta["ideal_frame_md5"] = _ideal_frame_md5()
     meta["tp_chart_version"] = tp_chart.TP_CHART_VERSION
     meta["tool_version"] = _TOOL_VERSION
 
-    luma_scale = fit_gray_ramp(grays)
+    luma_scale = fit_gray_ramp(_trusted(gray_levels))
 
     geometry_block = _build_geometry_block(reg_full)
     stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"])
@@ -1452,17 +1868,30 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
     radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M)
     yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3,
-                                  row_offset=row_offset)
+                                  row_offset=row_offset, frames=frames)
     zone_plate = measure_zone_plate(capture_path, frame_index, M, n_frames=3,
-                                    row_offset=row_offset)
+                                    row_offset=row_offset, frames=frames)
     vertical_response = measure_vertical_response(Y_p, M)
+
+    # Say, next to every measurement, whether its region was all picture.
+    for block in (stage3["frequency_response"], stage3["artifacts"],
+                  chroma_staircase, pulse_response, yc_timing,
+                  vertical_response):
+        _attach_validity(block, validity)
+    radial_wedge["validity"] = validity["RADIAL_WEDGE"]
+    zone_plate["validity"] = validity["ZONE_PLATE"]
 
     return {
         "_meta": meta,
+        "region_validity": validity,
+        "colors": colors,
+        "gray_levels": gray_levels,
         "tartan": tartan,
+        "tartan_right": tartan_right,
         "grays": grays,
+        "grays_right": grays_right,
         "luma_scale": luma_scale,
-        "level_diagnosis": diagnose_levels(tartan, grays),
+        "level_diagnosis": diagnose_levels(_trusted(colors), _trusted(gray_levels)),
         "geometry": geometry_block,
         "frequency_response": stage3["frequency_response"],
         "artifacts":          stage3["artifacts"],

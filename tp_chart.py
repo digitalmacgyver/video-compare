@@ -282,8 +282,16 @@ IDEAL_PICTURE_BOX_CORNERS = [
     (IDEAL_PICTURE_BOX["left"],  IDEAL_PICTURE_BOX["bottom"]),  # BL
     (IDEAL_PICTURE_BOX["right"], IDEAL_PICTURE_BOX["bottom"]),  # BR
 ]
-CHART_BOX = {"left": GRID_X0, "top": GRID_Y0,
-             "right": grid_x(GRID_COLS), "bottom": grid_y(GRID_ROWS)}
+# The picture's left and right limits are blanking edges, not grid
+# lines: the signal rises from blanking to the grey background over about
+# 3 px, with its 50% points here. They are 714.0 px apart: the 52.9 us
+# NTSC active line. (Grid lines 0 and 12 of the grid model coincide with
+# these edges to within 0.2 px but are not drawn as lines.)
+ACTIVE_LEFT_X = 2.2
+ACTIVE_RIGHT_X = 716.2
+ACTIVE_EDGE_HALF_WIDTH_PX = 1.5      # raised-cosine transition, +/- this
+CHART_BOX = {"left": ACTIVE_LEFT_X, "top": GRID_Y0,
+             "right": ACTIVE_RIGHT_X, "bottom": grid_y(GRID_ROWS)}
 
 
 # =====================================================================

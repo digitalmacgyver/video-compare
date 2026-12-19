@@ -47,6 +47,17 @@ DARK_THRESHOLD = 0.75      # darkness above which a pixel counts as dark
 EDGE_DARK_FRACTION = 0.97  # a row / column this dark is blanking or border
 SEGMENT_HALF_WINDOW = 7
 
+# Picture extent: a row / column near an edge is picture only if it
+# matches the placed ideal chart. Mismatch is the median absolute
+# difference in darkness; the looser limits apply on the chart's own
+# border lines, whose soft profile varies a little between devices.
+EDGE_GOOD_RUN_ROWS = 6      # this many matching rows in a row: picture
+EDGE_GOOD_RUN_COLS = 8
+ROW_MISMATCH = 0.20
+ROW_MISMATCH_BORDER = 0.40
+COL_MISMATCH = 0.25
+COL_MISMATCH_BORDER = 0.50
+
 RESIDUAL_OK_PX = 0.35
 MIN_SEGMENTS_OK = 12
 MIN_SEGMENTS = 4
@@ -198,7 +209,7 @@ def _measure_segments(Dc, rows_present, dx_coarse):
     """Centroid of every vertical grid-line segment that exists. Returns
     a list of (chart_x, measured_x, row_centre)."""
     out = []
-    for k in range(tp_chart.GRID_COLS + 1):
+    for k in range(1, tp_chart.GRID_COLS):      # lines 0 and 12 are picture edges
         xk = tp_chart.grid_x(k)
         for r in range(1, tp_chart.GRID_ROWS + 1):
             if (r, k) in tp_chart.GRID_NO_VLINE:
@@ -261,13 +272,18 @@ def _fit_horizontal(segments, dx_coarse):
 # step 4: checks and raster report
 # ---------------------------------------------------------------------
 
-def _ideal_correlation(Dc, rows_present, shift_x, scale_x) -> float:
-    """Correlation between the capture and the ideal chart placed by the
-    fitted model, over everything except the moving zone plate."""
+def _place_ideal(shift_x: float, scale_x: float) -> np.ndarray:
+    """The ideal chart's darkness map as the fitted model places it on
+    the canvas. Outside the chart is blanking (dark)."""
     import cv2
     M = np.float32([[scale_x, 0.0, CX + shift_x - scale_x * CX], [0.0, 1.0, 0.0]])
-    Di = cv2.warpAffine(_ideal()["D"], M, (720, 486), flags=cv2.INTER_LINEAR,
-                        borderMode=cv2.BORDER_CONSTANT, borderValue=1.0)
+    return cv2.warpAffine(_ideal()["D"], M, (720, 486), flags=cv2.INTER_LINEAR,
+                          borderMode=cv2.BORDER_CONSTANT, borderValue=1.0)
+
+
+def _ideal_correlation(Dc, rows_present, Di) -> float:
+    """Correlation between the capture and the placed ideal chart, over
+    everything except the moving zone plate."""
     mask = np.zeros((486, 720), dtype=bool)
     mask[rows_present, 8:712] = True
     zx, zy, zw, zh = tp_chart.ZONE_PLATE["travel_box"]
@@ -275,6 +291,58 @@ def _ideal_correlation(Dc, rows_present, shift_x, scale_x) -> float:
     if mask.sum() < 10000:
         return 0.0
     return _ncc(Dc[mask], Di[mask])
+
+
+def _lost_run(bad: np.ndarray, good_run: int) -> int:
+    """How many leading entries are lost: one past the last bad entry
+    seen before `good_run` good ones in a row. Stops at half the length."""
+    lost = 0
+    good = 0
+    for i in range(len(bad) // 2):
+        if bad[i]:
+            lost = i + 1
+            good = 0
+        else:
+            good += 1
+            if good >= good_run:
+                break
+    return lost
+
+
+def _picture_extent(Dc, rows_present, Di, shift_x, scale_x):
+    """Which chart rows and capture columns hold chart picture.
+
+    A capture can lose picture at its edges in three ways: the chart row
+    falls outside the raster, the device blanks it, or the device puts
+    something else there (a vertical-interval test signal, a half line).
+    All three show up the same way: the row does not match the chart.
+    From each edge the search walks inward past every mismatching row or
+    column and stops at the first solid run of matching ones, so a loss
+    of any depth is found and nothing in the interior is examined.
+
+    Returns (first_row, last_row, first_col, last_col, row_bad)."""
+    diff = np.abs(Dc - Di)
+    row_mis = np.median(diff[:, 16:704], axis=1)
+    thr = np.full(486, ROW_MISMATCH)
+    thr[[0, 1, 2, 483, 484, 485]] = ROW_MISMATCH_BORDER
+    row_bad = (~rows_present) | (row_mis > thr)
+    first_row = _lost_run(row_bad, EDGE_GOOD_RUN_ROWS)
+    last_row = 485 - _lost_run(row_bad[::-1], EDGE_GOOD_RUN_ROWS)
+
+    w = Dc.shape[1]
+    r0 = min(first_row + 2, 240)
+    r1 = max(last_row - 1, 246)
+    col_mis = np.median(diff[r0:r1], axis=0)
+    thr_c = np.full(w, COL_MISMATCH)
+    for edge in ("left", "right"):
+        xb = CX + shift_x + scale_x * (tp_chart.CHART_BOX[edge] - CX)
+        lo = max(0, int(np.floor(xb - 3)))
+        hi = min(w, int(np.ceil(xb + 3)) + 1)
+        thr_c[lo:hi] = COL_MISMATCH_BORDER
+    col_bad = col_mis > thr_c
+    first_col = _lost_run(col_bad, EDGE_GOOD_RUN_COLS)
+    last_col = w - 1 - _lost_run(col_bad[::-1], EDGE_GOOD_RUN_COLS)
+    return first_row, last_row, first_col, last_col, row_bad
 
 
 def detect_variant(Yc: np.ndarray, rows_present: np.ndarray, shift_x: float,
@@ -309,13 +377,14 @@ def _edge_run(flags) -> int:
     return n
 
 
-def _raster_report(D, row_offset, shift_x, scale_x) -> Dict[str, Any]:
+def _raster_report(D, Dc, rows_present, Di, row_offset, shift_x, scale_x) -> Dict[str, Any]:
     """What part of the chart the capture holds. D is the darkness map of
-    the capture in its own rows."""
+    the capture in its own rows, Dc the same on the canvas, Di the placed
+    ideal."""
     h, w = D.shape
     dark = D > DARK_THRESHOLD
     # Dark rows / columns at each edge of the raster (blanking, or the
-    # chart's own black border).
+    # chart's own black border). Descriptive only.
     row_dark = dark[:, 16:704].mean(axis=1) >= EDGE_DARK_FRACTION
     top = _edge_run(row_dark)
     bottom = _edge_run(row_dark[::-1])
@@ -324,41 +393,36 @@ def _raster_report(D, row_offset, shift_x, scale_x) -> Dict[str, Any]:
     left = _edge_run(col_dark)
     right = _edge_run(col_dark[::-1])
 
-    # Chart rows 0 and 485 are the chart's own black border, so a dark
-    # run at an edge only counts as lost picture when it reaches past
-    # that row. Rows of the chart that fall outside the raster are lost
-    # outright.
-    first_dark_free = top - row_offset          # first chart row below the top dark run
-    first_visible = max(0, -row_offset)
-    if first_dark_free > 1:
-        first_visible = max(first_visible, first_dark_free)
-    last_dark_free = (h - 1 - bottom) - row_offset
-    last_visible = min(485, (h - 1) - row_offset)
-    if last_dark_free < 484:
-        last_visible = min(last_visible, last_dark_free)
-    lost_top = first_visible
-    lost_bottom = 485 - last_visible
-    off_top = min(lost_top, max(0, -row_offset))
-    off_bottom = min(lost_bottom, max(0, 485 + row_offset - (h - 1)))
-    blanked_top = lost_top - off_top
-    blanked_bottom = lost_bottom - off_bottom
+    first_row, last_row, first_col, last_col, _ = _picture_extent(
+        Dc, rows_present, Di, shift_x, scale_x)
 
-    # Horizontally: where the chart's left / right edges fall in the
-    # capture, and how many columns beyond the chart's own border are dark.
+    # Why each missing chart row is missing.
+    def classify(rows):
+        off = blanked = other = 0
+        for r in rows:
+            cr = r + row_offset                 # row in the capture
+            if cr < 0 or cr >= h:
+                off += 1
+            elif row_dark[cr]:
+                blanked += 1
+            else:
+                other += 1
+        return off, blanked, other
+
+    off_t, blank_t, other_t = classify(range(0, first_row))
+    off_b, blank_b, other_b = classify(range(last_row + 1, 486))
+
     def to_capture_x(x):
         return CX + shift_x + scale_x * (x - CX)
 
     def to_chart_x(c):
         return CX + (c - CX - shift_x) / scale_x
 
-    chart_left = to_capture_x(tp_chart.CHART_BOX["left"])
-    chart_right = to_capture_x(tp_chart.CHART_BOX["right"])
-    # The border line itself reads dark for about 1.6 px either side of
-    # its centre.
-    expect_left = max(0, int(np.floor(chart_left + 1.6)) + 1)
-    expect_right = max(0, (w - 1) - int(np.ceil(chart_right - 1.6)) + 1)
-    lost_left = max(0, left - expect_left)
-    lost_right = max(0, right - expect_right)
+    # Columns of the chart (its border line included) that are not shown.
+    chart_first_col = max(0, int(np.ceil(to_capture_x(tp_chart.CHART_BOX["left"]))))
+    chart_last_col = min(w - 1, int(np.floor(to_capture_x(tp_chart.CHART_BOX["right"]))))
+    lost_left = max(0, first_col - chart_first_col)
+    lost_right = max(0, chart_last_col - last_col)
 
     return {
         "raster": [int(w), int(h)],
@@ -370,28 +434,19 @@ def _raster_report(D, row_offset, shift_x, scale_x) -> Dict[str, Any]:
         "field_parity_swapped": bool(row_offset % 2),
         "dark_edges": {"left": int(left), "right": int(right),
                        "top": int(top), "bottom": int(bottom)},
-        "lines_off_raster": {"top": int(off_top), "bottom": int(off_bottom)},
-        "lines_blanked": {"top": int(blanked_top), "bottom": int(blanked_bottom)},
-        "lines_lost": {"top": int(lost_top), "bottom": int(lost_bottom)},
+        "lines_lost": {"top": int(first_row), "bottom": int(485 - last_row)},
+        "lines_off_raster": {"top": int(off_t), "bottom": int(off_b)},
+        "lines_blanked": {"top": int(blank_t), "bottom": int(blank_b)},
+        "lines_other_content": {"top": int(other_t), "bottom": int(other_b)},
         "px_lost": {"left": int(lost_left), "right": int(lost_right)},
-        "chart_rows_visible": [int(lost_top), int(485 - lost_bottom)],
-        "chart_cols_visible": [float(to_chart_x(left)) if lost_left else
-                               float(tp_chart.CHART_BOX["left"]),
-                               float(to_chart_x(w - 1 - right)) if lost_right else
-                               float(tp_chart.CHART_BOX["right"])],
+        "chart_rows_visible": [int(first_row), int(last_row)],
+        "chart_cols_visible": [
+            float(max(tp_chart.CHART_BOX["left"], to_chart_x(first_col))),
+            float(min(tp_chart.CHART_BOX["right"], to_chart_x(last_col)))],
+        # Canvas rectangle holding chart picture: chart rows, capture columns.
+        "valid_box": {"x0": float(first_col), "x1": float(last_col),
+                      "y0": float(first_row), "y1": float(last_row)},
     }
-
-
-def valid_box(raster: Dict[str, Any]) -> Dict[str, float]:
-    """The rectangle of the canvas (chart rows, capture columns) that
-    holds real picture: inside the raster and clear of blanking."""
-    w = raster["raster"][0]
-    de = raster["dark_edges"]
-    lost = raster["px_lost"]
-    x0 = float(de["left"]) if lost["left"] else 0.0
-    x1 = float(w - 1 - de["right"]) if lost["right"] else float(w - 1)
-    y0, y1 = raster["chart_rows_visible"]
-    return {"x0": x0, "x1": x1, "y0": float(y0), "y1": float(y1)}
 
 
 # ---------------------------------------------------------------------
@@ -440,7 +495,8 @@ def locate(Y: np.ndarray) -> Dict[str, Any]:
     segments = _measure_segments(Dc, rows_present, dx)
     fit = _fit_horizontal(segments, dx)
     shift_x, scale_x = fit["shift_x"], fit["scale_x"]
-    corr = _ideal_correlation(Dc, rows_present, shift_x, scale_x)
+    Di = _place_ideal(shift_x, scale_x)
+    corr = _ideal_correlation(Dc, rows_present, Di)
 
     checks = {
         "row_correlation": row_ncc,
@@ -489,10 +545,10 @@ def locate(Y: np.ndarray) -> Dict[str, Any]:
         "quality_flag": flag,
         "quality_reason": reason,
         "checks": checks,
-        "raster": _raster_report(D, row_offset, shift_x, scale_x),
+        "raster": _raster_report(D, Dc, rows_present, Di, row_offset,
+                                 shift_x, scale_x),
     })
     result["raster"]["skew_px_per_100_lines"] = skew
-    result["raster"]["valid_box"] = valid_box(result["raster"])
     return result
 
 
@@ -502,6 +558,7 @@ def describe(raster: Dict[str, Any]) -> list:
     lost = raster["lines_lost"]
     off = raster["lines_off_raster"]
     blanked = raster["lines_blanked"]
+    other = raster.get("lines_other_content", {"top": 0, "bottom": 0})
     for edge in ("top", "bottom"):
         if lost[edge]:
             parts = []
@@ -509,11 +566,13 @@ def describe(raster: Dict[str, Any]) -> list:
                 parts.append(f"{off[edge]} off-raster")
             if blanked[edge]:
                 parts.append(f"{blanked[edge]} blanked")
+            if other[edge]:
+                parts.append(f"{other[edge]} carrying other content")
             notes.append(f"{edge} {lost[edge]} chart line"
                          f"{'s' if lost[edge] != 1 else ''} missing ({', '.join(parts)})")
     for edge in ("left", "right"):
         if raster["px_lost"][edge]:
-            notes.append(f"{edge} {raster['px_lost'][edge]} px blanked")
+            notes.append(f"{edge} {raster['px_lost'][edge]} px of the chart missing")
     s = raster["row_offset"]
     if s and raster["raster"][1] == 486:
         notes.append(f"picture {abs(s)} line{'s' if abs(s) != 1 else ''} "

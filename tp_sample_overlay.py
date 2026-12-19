@@ -65,37 +65,41 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
     reg = data["_meta"]["registration"]
     M = np.asarray(reg["affine"], dtype=np.float64) if reg["affine"] is not None else None
 
-    # ---- Tartan sample windows (cyan) ----
-    for r in tp_chart.TARTAN_REGIONS:
-        x, y, w, h = r["ideal_box"]
-        cx_ideal = x + w / 2.0
-        cy_ideal = y + h / 2.0
-        if M is None:
-            cx_cap, cy_cap = cx_ideal, cy_ideal
-        else:
-            cx_cap, cy_cap = _apply_affine(M, cx_ideal, cy_ideal)
-        size_frac = float(r["sample"]["size_frac"])
-        hw = max(1, int(round(w * size_frac / 2.0)))
-        hh = max(1, int(round(h * size_frac / 2.0)))
-        _draw_box(bgr, cx_cap - hw, cy_cap - hh, cx_cap + hw, cy_cap + hh,
-                  (255, 255, 0), 1)  # cyan in BGR
-        _draw_label(bgr, cx_cap + hw + 2, cy_cap + 3, r["id"], (255, 255, 0))
+    # ---- Level-patch windows, as measured ----
+    # Colour says how far to trust each: cyan (tartan) / yellow (gray)
+    # when the whole window was picture, orange when only part of it was,
+    # red when it was not measured or failed a self-check.
+    status_color = {"partial": (0, 165, 255), "out_of_frame": (0, 0, 255),
+                    "contaminated": (0, 0, 255)}
+    drew_patches = False
+    for key, ok_color in (("tartan", (255, 255, 0)), ("tartan_right", (255, 255, 0)),
+                          ("grays", (0, 255, 255)), ("grays_right", (0, 255, 255))):
+        for p in data.get(key) or []:
+            win = p.get("window_capture")
+            if not win:
+                continue
+            drew_patches = True
+            x0, y0, x1, y1 = win
+            color = status_color.get(p.get("status", "ok"), ok_color)
+            if x1 > x0 and y1 > y0:
+                _draw_box(bgr, x0, y0, x1 - 1, y1 - 1, color, 1)
+    if not drew_patches:
+        # JSON from before windows were recorded: draw the catalog boxes.
+        for regions, color in ((tp_chart.TARTAN_REGIONS, (255, 255, 0)),
+                               (tp_chart.GRAY_REGIONS, (0, 255, 255))):
+            for r in regions:
+                x, y, w, h = r["ideal_box"]
+                if M is None:
+                    x0, y0 = x, y
+                else:
+                    x0, y0 = _apply_affine(M, x, y)
+                _draw_box(bgr, x0, y0, x0 + w - 1, y0 + h - 1, color, 1)
 
-    # ---- Gray sample windows (yellow) ----
-    for r in tp_chart.GRAY_REGIONS:
-        x, y, w, h = r["ideal_box"]
-        cx_ideal = x + w / 2.0
-        cy_ideal = y + h / 2.0
-        if M is None:
-            cx_cap, cy_cap = cx_ideal, cy_ideal
-        else:
-            cx_cap, cy_cap = _apply_affine(M, cx_ideal, cy_ideal)
-        size_frac = float(r["sample"]["size_frac"])
-        hw = max(1, int(round(w * size_frac / 2.0)))
-        hh = max(1, int(round(h * size_frac / 2.0)))
-        _draw_box(bgr, cx_cap - hw, cy_cap - hh, cx_cap + hw, cy_cap + hh,
-                  (0, 255, 255), 1)  # yellow in BGR
-        _draw_label(bgr, cx_cap + hw + 2, cy_cap + 3, r["id"], (0, 255, 255))
+    # ---- Picture actually present (white): rows / columns outside it
+    # are not chart picture and are never measured ----
+    vb = (data["_meta"].get("raster") or {}).get("valid_box")
+    if vb and (vb["x0"] > 0 or vb["y0"] > 0 or vb["x1"] < 719 or vb["y1"] < 485):
+        _draw_box(bgr, vb["x0"], vb["y0"], vb["x1"], vb["y1"], (255, 255, 255), 1)
 
     # ---- Grid landmarks (magenta crosses): expected position and used flag ----
     used = set(reg.get("landmarks_used", []) or [])
@@ -144,12 +148,14 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
 
     # Header overlay
     cap_name = os.path.basename(capture_path)
-    _draw_label(bgr, 4, 12, cap_name, (255, 255, 255))
+    # Header goes in the plain grey area under the zone plate, where it
+    # covers nothing that is measured.
+    _draw_label(bgr, 190, 342, cap_name, (255, 255, 255))
     flag = reg.get("quality_flag", "?")
     inliers = reg.get("inliers", "?")
     total = reg.get("total", "?")
     res_mean = reg.get("residuals_px", {}).get("mean", float("nan"))
-    _draw_label(bgr, 4, 26,
+    _draw_label(bgr, 190, 356,
                 f"reg {flag} inliers {inliers}/{total} resid {res_mean:.2f}px",
                 (255, 255, 255))
 
