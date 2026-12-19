@@ -523,6 +523,37 @@ on its gray steps, which is a finding about the device, not a misplaced window.
 - Detail sections follow in the same order.
 - Row labels, sign conventions and table styling made consistent.
 
+*As built (`tp_compare.py`, rewritten; `tp_measure.SCHEMA_VERSION = 2`):*
+
+- The page opens with the at-a-glance table: fifteen quantities in the order of section 4,
+  each marked good / warning / outside against `tp_tolerances` with a glyph as well as a
+  tint, and under each capture a notes line (picture position, clipping alerts, headroom
+  notes, what could not be measured, the decoder guess). Picture position carries no mark.
+- Nine sections follow in the same order, each with one table of physical quantities and
+  the picture that explains it: the response curves, the level error by source level (a
+  clipped end bends back to the nominal line), the diagonal bursts as captured, colour
+  swatches as delivered, the 2T pulse profiles.
+- Row labels are the capture file names without the prefix most of them share, the same in
+  every table and chart; a capture keeps one colour throughout. Gain is signed (negative is
+  below nominal) everywhere.
+- The JSON has a schema version. `tp_compare` refuses a file from another layout with a
+  message that says to re-measure; `tp_report` re-measures such a file by itself.
+- The measurements the old layout carried in raw codes or against the nominal 876 codes are
+  gone (`frequency_response`, `artifacts`, `yc_timing`, `zone_plate`, `vertical_response`,
+  `luma_scale`, `level_diagnosis`). Three were replaced while the report was rebuilt,
+  because their numbers did not survive a check against the DVD source:
+
+  | Was | Read on a clean source | Now |
+  |---|---|---|
+  | Vertical bursts by FFT over a 28-line window | 99 / 89 / 76% (window does not hold whole cycles) | sine fit down each column: 100 / 100 / 100% |
+  | Chroma bursts by single-row FFT against 896 codes | 62 / 48 / 71%, not monotonic | sine fit of U and V along the two colours, against the capture's chroma gain: 100 / 99 / 99% |
+  | Black clipper: any background sample below code 64 | "present" on both captures that retain setup | undershoot beside the white-on-black pulse relative to the capture's own black: kept on all six |
+
+- New from the same fit: **Y/C delay**, the phase of the chroma sinusoid against the luma
+  one in each colour burst. Four devices are within 10 ns. The two component-output
+  captures differ between colour pairs (dvsc: red/cyan -177 ns, blue/yellow -53 ns; es35v:
+  -47 and +83 ns), which is what separate Cb and Cr paths would give.
+
 ## 6. Tolerance bands (proposed, for discussion)
 
 These color the cells; they are not scores. Bands marked with a source are from
@@ -538,6 +569,14 @@ references; the rest are proposals to be tuned.
 | Luma response at 4.2 MHz | within 1 dB | within 3 dB | proposal |
 | 2T ringing | under 2% | under 5% | Tektronix graticule marks |
 | Y/C delay | under 40 ns | under 75 ns | unverified; needs a primary source |
+| Cross-colour (added in step 7) | under 2% | under 10% | proposal |
+| Luma kept near the subcarrier (step 7) | above -1 dB | above -3 dB | proposal |
+| Subcarrier left in luma (step 7) | under 1% | under 3% | proposal |
+| Chroma -3 dB point (step 8) | at least 1.0 MHz | at least 0.5 MHz | proposal; NTSC I is 1.3 MHz, Q 0.5 MHz |
+| Vertical response at 300 TVL (step 8) | at least 90% | at least 70% | proposal |
+
+The DVD source reads 2.9% ringing on the pulse on grey and the two Snell decoders 2.6 to
+2.8%, so the 2% line marks them as warnings; the band is left as sourced.
 
 ## 7. Implementation plan
 

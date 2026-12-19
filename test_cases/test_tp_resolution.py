@@ -219,26 +219,6 @@ def test_burst_out_of_picture_is_not_measured():
     assert by["BURST_4p286_SECAM"]["status"] == "ok"        # row 8 survives
 
 
-def test_legacy_region_layout_uses_the_same_fits():
-    Y, U, V = _blurred_source(SIGMA)
-    M = IDENTITY
-    res = tp_freq.measure_resolution([(Y, U, V)], M)
-    out = tp_freq.measure(Y, U, V, M.astype(np.float32), res)
-    regs = out["regions"]
-    assert set(regs) == {r["id"] for r in tp_chart.BURST_REGIONS}
-    want = 100.0 * _gauss_response(5.0, SIGMA)
-    assert abs(regs["WEDGE_5MHz"]["modulation_pct"] - want) < 2.5
-    b = next(x for x in res["bursts"] if x["id"] == "BURST_4p43")
-    assert regs["BURST_4p43"]["modulation_pct"] == b["amplitude_pct"]
-    assert abs(out["summary"]["minus_6db_freq_MHz"] - F6) < 0.08
-    # and without a prepared block it measures for itself
-    out2 = tp_freq.measure(Y, U, V, M.astype(np.float32))
-    assert abs(out2["regions"]["WEDGE_5MHz"]["modulation_pct"]
-               - regs["WEDGE_5MHz"]["modulation_pct"]) < 1e-6
-    ideal = tp_freq.measure(*tp_synthesize.synthesize(720, 486), M.astype(np.float32))
-    assert ideal["summary"]["minus_6db_freq_MHz"] is None       # never reached
-
-
 # ---------------------------------------------------------------------
 # the radial wedge
 # ---------------------------------------------------------------------
@@ -301,6 +281,151 @@ def test_dvd_star_has_19_spoke_pairs():
     assert tp_chart.radial_wedge("standard")["n_wedge_pairs"] == 20
 
 
+# ---------------------------------------------------------------------
+# chroma resolution and Y/C delay (row-9 colour bursts)
+# ---------------------------------------------------------------------
+
+def _kernel_response(cycles_per_sample, sigma):
+    impulse = np.zeros(65)
+    impulse[32] = 1.0
+    k = ndi.gaussian_filter1d(impulse, sigma, mode="constant")
+    return float(np.sum(k * np.cos(2.0 * np.pi * cycles_per_sample * (np.arange(65) - 32))))
+
+
+def _ideal():
+    return tuple(p.copy() for p in tp_synthesize.synthesize(720, 486))
+
+
+def test_ideal_chroma_bursts_read_full_response_and_no_delay():
+    c = tp_freq.measure_chroma_resolution([_ideal()], IDENTITY)
+    assert c["status"] == "ok"
+    assert [round(b["mhz"], 1) for b in c["bursts"]] == [0.5, 1.0, 1.5]
+    for b in c["bursts"]:
+        assert abs(b["chroma_pct"] - 100.0) < 0.5, b
+        assert abs(b["luma_pct"] - 100.0) < 0.5, b
+        assert abs(b["delay_ns"]) < 1.0, b
+    assert c["minus_3db"]["limit"] == "beyond_range"
+    assert c["minus_3db"]["text"] == ">1.5 MHz"
+    assert abs(c["delay"]["worst_ns"]) < 1.0
+
+
+def test_chroma_delay_is_measured_in_nanoseconds():
+    """Chroma one chroma sample (two luma pixels) to the right is
+    148 ns late; to the left, 148 ns early."""
+    Y, U, V = _ideal()
+    for shift, want in ((1, 148.1), (-1, -148.1)):
+        frames = [(Y, np.roll(U, shift, axis=1), np.roll(V, shift, axis=1))]
+        c = tp_freq.measure_chroma_resolution(frames, IDENTITY)
+        for b in c["bursts"]:
+            assert abs(b["delay_ns"] - want) < 2.0, (shift, b)
+            assert abs(b["chroma_pct"] - 100.0) < 0.5
+        assert abs(c["delay"]["red_cyan_ns"] - want) < 2.0
+        assert abs(c["delay"]["blue_yellow_ns"] - want) < 2.0
+    # Only Cr late: the red/cyan bursts (mostly Cr) show it, the
+    # blue/yellow burst (mostly Cb) much less.
+    c = tp_freq.measure_chroma_resolution([(Y, U, np.roll(V, 1, axis=1))], IDENTITY)
+    assert c["delay"]["red_cyan_ns"] > 100.0, c["delay"]
+    assert abs(c["delay"]["blue_yellow_ns"]) < 40.0, c["delay"]
+    assert abs(c["delay"]["worst_ns"] - c["delay"]["red_cyan_ns"]) < 1e-9
+
+
+def test_chroma_response_matches_a_filter_of_known_response():
+    sigma = 0.8                                   # chroma samples
+    Y, U, V = _ideal()
+    Ub = np.rint(ndi.gaussian_filter1d(U.astype(np.float64), sigma, axis=1,
+                                       mode="nearest")).astype(U.dtype)
+    Vb = np.rint(ndi.gaussian_filter1d(V.astype(np.float64), sigma, axis=1,
+                                       mode="nearest")).astype(V.dtype)
+    c = tp_freq.measure_chroma_resolution([(Y, Ub, Vb)], IDENTITY)
+    for b in c["bursts"]:
+        want = _kernel_response(b["mhz"] / (FS / 2.0), sigma) * 100.0
+        assert abs(b["chroma_pct"] - want) < 1.0, (b["mhz"], b["chroma_pct"], want)
+        assert abs(b["luma_pct"] - 100.0) < 0.5
+        assert abs(b["delay_ns"]) < 2.0
+    # response falls through -3 dB between 1.0 and 1.5 MHz
+    r10 = _kernel_response(c["bursts"][1]["mhz"] / (FS / 2.0), sigma)
+    r15 = _kernel_response(c["bursts"][2]["mhz"] / (FS / 2.0), sigma)
+    assert 20 * math.log10(r10) > -3.0 > 20 * math.log10(r15)
+    assert c["minus_3db"]["limit"] is None
+    assert 1.0 < c["minus_3db"]["mhz"] < 1.5
+
+
+def test_chroma_response_is_relative_to_the_captures_own_gains():
+    Y, U, V = _ideal()
+    Ug = np.rint(512 + 1.3 * (U.astype(np.float64) - 512)).astype(U.dtype)
+    Vg = np.rint(512 + 1.3 * (V.astype(np.float64) - 512)).astype(V.dtype)
+    Yg = np.rint(64 + 0.9 * (Y.astype(np.float64) - 64)).astype(Y.dtype)
+    c = tp_freq.measure_chroma_resolution([(Yg, Ug, Vg)], IDENTITY,
+                                          luma_gain=0.9, chroma_gain=1.3)
+    for b in c["bursts"]:
+        assert abs(b["chroma_pct"] - 100.0) < 0.6, b
+        assert abs(b["luma_pct"] - 100.0) < 0.6, b
+
+
+def test_chroma_bursts_follow_the_picture_and_report_loss():
+    Y, U, V, truth = tp_fixtures.simulate_capture(shift_x=6, shift_y=-4)
+    Yc, Uc, Vc, loc, _ = tp_measure.locate_and_place(Y, U, V)
+    c = tp_freq.measure_chroma_resolution(
+        [(Yc, Uc, Vc)], np.asarray(loc["affine_matrix"], dtype=np.float64),
+        loc["raster"], float(loc["scale_x"]))
+    for b in c["bursts"]:
+        assert abs(b["chroma_pct"] - 100.0) < 1.0, b
+        assert abs(b["delay_ns"]) < 3.0, b
+    # the bottom 60 lines blanked: the colour bursts are gone
+    c = tp_freq.measure_chroma_resolution([_ideal()], IDENTITY, _raster(y1=425.0))
+    assert c["status"] == "out_of_frame"
+    assert all(b["chroma_pct"] is None for b in c["bursts"])
+    assert c["minus_3db"]["mhz"] is None and c["delay"]["worst_ns"] is None
+
+
+# ---------------------------------------------------------------------
+# vertical resolution (100 / 200 / 300 TVL bursts)
+# ---------------------------------------------------------------------
+
+def test_ideal_vertical_bursts_read_full_amplitude():
+    """The old FFT read 99 / 89 / 76% on a perfect chart: the 28-line
+    window does not hold a whole number of cycles."""
+    v = tp_freq.measure_vertical_resolution([_ideal()], IDENTITY)
+    assert v["status"] == "ok"
+    assert [b["tvl"] for b in v["bursts"]] == [100, 200, 300]
+    for b in v["bursts"]:
+        assert abs(b["amplitude_pct"] - 100.0) < 0.5, b
+        assert b["residual_pct"] < 0.5
+    assert set(v["response_at"]) == {"100", "200", "300"}
+
+
+def test_vertical_response_matches_a_filter_of_known_response():
+    sigma = 0.7                                   # lines
+    Y, U, V = _ideal()
+    Yb = np.rint(ndi.gaussian_filter1d(Y.astype(np.float64), sigma, axis=0,
+                                       mode="nearest")).astype(Y.dtype)
+    v = tp_freq.measure_vertical_resolution([(Yb, U, V)], IDENTITY)
+    for b in v["bursts"]:
+        want = _kernel_response(b["cycles_per_line"], sigma) * 100.0
+        assert abs(b["amplitude_pct"] - want) < 1.0, (b["tvl"], b["amplitude_pct"], want)
+    assert v["bursts"][2]["amplitude_pct"] < 60.0
+    # a horizontal blur leaves them (almost: they are tilted 5 degrees) alone
+    Yh = np.rint(ndi.gaussian_filter1d(Y.astype(np.float64), 0.8, axis=1,
+                                       mode="nearest")).astype(Y.dtype)
+    v = tp_freq.measure_vertical_resolution([(Yh, U, V)], IDENTITY)
+    assert all(abs(b["amplitude_pct"] - 100.0) < 1.5 for b in v["bursts"])
+
+
+def test_vertical_bursts_follow_levels_picture_and_loss():
+    Y, U, V = _ideal()
+    Yg = np.rint(64 + 0.85 * (Y.astype(np.float64) - 64)).astype(Y.dtype)
+    v = tp_freq.measure_vertical_resolution([(Yg, U, V)], IDENTITY, span=0.85 * 876)
+    assert all(abs(b["amplitude_pct"] - 100.0) < 0.6 for b in v["bursts"])
+    # left 12 px of the chart missing: measured on the columns that remain
+    v = tp_freq.measure_vertical_resolution([_ideal()], IDENTITY, _raster(x0=12.0))
+    assert v["status"] == "partial"
+    assert all(abs(b["amplitude_pct"] - 100.0) < 0.6 for b in v["bursts"])
+    # everything left of x=60 missing: nothing to measure
+    v = tp_freq.measure_vertical_resolution([_ideal()], IDENTITY, _raster(x0=60.0))
+    assert v["status"] == "out_of_frame"
+    assert all(b["amplitude_pct"] is None for b in v["bursts"])
+
+
 TESTS = [
     test_ideal_wedge_reads_full_amplitude_to_the_tip,
     test_wedge_matches_a_filter_of_known_response,
@@ -311,11 +436,18 @@ TESTS = [
     test_crossing_rules,
     test_bursts_agree_with_the_wedge,
     test_burst_out_of_picture_is_not_measured,
-    test_legacy_region_layout_uses_the_same_fits,
     test_radial_wedge_on_the_ideal_chart,
     test_radial_wedge_separates_horizontal_from_vertical_loss,
     test_radial_wedge_follows_the_picture_and_the_gain,
     test_dvd_star_has_19_spoke_pairs,
+    test_ideal_chroma_bursts_read_full_response_and_no_delay,
+    test_chroma_delay_is_measured_in_nanoseconds,
+    test_chroma_response_matches_a_filter_of_known_response,
+    test_chroma_response_is_relative_to_the_captures_own_gains,
+    test_chroma_bursts_follow_the_picture_and_report_loss,
+    test_ideal_vertical_bursts_read_full_amplitude,
+    test_vertical_response_matches_a_filter_of_known_response,
+    test_vertical_bursts_follow_levels_picture_and_loss,
 ]
 
 

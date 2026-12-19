@@ -20,8 +20,11 @@ A band-limited pipeline shows the same period with less amplitude; it
 does not shorten the frequency axis, which comes from the chart.
 
 The fixed bursts are fitted the same way over every row of their box and
-serve as cross-checks on the wedge. measure() keeps the per-region
-layout older consumers read, filled from the same fits.
+serve as cross-checks on the wedge.
+
+The same fit measures the row-9 colour bursts (chroma response and Y/C
+delay, measure_chroma_resolution) and the near-horizontal bursts
+(vertical resolution, measure_vertical_resolution).
 """
 from __future__ import annotations
 import math
@@ -29,137 +32,6 @@ from typing import Any, Dict, Optional
 import numpy as np
 
 import tp_chart
-
-
-def _apply_affine_pt(M, x, y):
-    return (float(M[0, 0] * x + M[0, 1] * y + M[0, 2]),
-            float(M[1, 0] * x + M[1, 1] * y + M[1, 2]))
-
-
-def _sample_box_capture(M, ideal_box):
-    x, y, w, h = ideal_box
-    cx, cy = _apply_affine_pt(M, x + w / 2.0, y + h / 2.0)
-    return (int(round(cx - w / 2.0)),
-            int(round(cy - h / 2.0)),
-            int(w), int(h))
-
-
-def _crop(Y, box):
-    x, y, w, h = box
-    h_lim, w_lim = Y.shape
-    x0 = max(0, x); y0 = max(0, y)
-    x1 = min(w_lim, x + w); y1 = min(h_lim, y + h)
-    if x1 <= x0 or y1 <= y0:
-        return None
-    return Y[y0:y1, x0:x1].astype(np.float32)
-
-
-def _line_modulation(line, freq_MHz, sample_rate_MHz):
-    """Return (peak_amplitude_pp_codes, detected_freq_MHz, snr_db)."""
-    line = line - line.mean()
-    n = len(line)
-    if n < 8:
-        return 0.0, 0.0, 0.0
-    spec = np.fft.rfft(line)
-    mags = np.abs(spec) * (2.0 / n)  # single-sided amplitude spectrum
-    freqs = np.fft.rfftfreq(n, d=1.0 / sample_rate_MHz)
-    tol = max(0.5, 0.25 * freq_MHz)
-    candidates = np.where(np.abs(freqs - freq_MHz) <= tol)[0]
-    if len(candidates) == 0:
-        idx = int(np.argmin(np.abs(freqs - freq_MHz)))
-    else:
-        idx = int(candidates[np.argmax(mags[candidates])])
-    peak_amp_pp = float(mags[idx] * 2.0)  # sinusoid amplitude -> peak-to-peak
-    detected = float(freqs[idx])
-    non_peak = np.concatenate([mags[1:idx], mags[idx + 1:]])
-    if len(non_peak) > 0:
-        noise_rms = float(np.sqrt((non_peak ** 2).mean()))
-        snr_db = 20.0 * math.log10(
-            max(peak_amp_pp, 1e-9) / max(noise_rms, 1e-9)
-        )
-    else:
-        snr_db = 0.0
-    return peak_amp_pp, detected, snr_db
-
-
-def _extract_line(win, kind, stripe_angle_deg=None):
-    h, w = win.shape
-    if kind in ("burst_vertical", "wedge_segment"):
-        return win[h // 2, :]
-    if kind == "burst_horizontal":
-        return win[:, w // 2]
-    if kind == "burst_diagonal":
-        # frequency_MHz is the horizontal component of a diagonal burst,
-        # and a horizontal cut through a diagonal sinusoid is a sinusoid
-        # at exactly that frequency.
-        return win[h // 2, :]
-    raise ValueError(f"unknown burst kind: {kind}")
-
-
-def _crop_chroma(U, V, box):
-    """Crop U and V at half-x for a luma-coord box. Returns (U_win, V_win)
-    each as float32, or (None, None) if the crop falls fully outside."""
-    x, y, w, h = box
-    h_lim, w_lim = U.shape
-    x0 = max(0, x // 2)
-    y0 = max(0, y)
-    x1 = min(w_lim, (x + w + 1) // 2)
-    y1 = min(h_lim, y + h)
-    if x1 <= x0 or y1 <= y0:
-        return None, None
-    return U[y0:y1, x0:x1].astype(np.float32), V[y0:y1, x0:x1].astype(np.float32)
-
-
-def _measure_chroma_burst(r, Y, U, V, box):
-    """Return chroma modulation + luma cross-modulation at the burst's
-    expected frequency. Chroma is the sqrt(U^2+V^2) magnitude (with each
-    plane recentred at the chroma neutral 512); luma is plain Y."""
-    chroma_sample_rate = tp_chart.NTSC_SAMPLE_RATE_MHZ / 2.0  # 6.75 MHz
-    freq_MHz = r["frequency_MHz"]
-    win_y = _crop(Y, box)
-    win_u, win_v = _crop_chroma(U, V, box)
-    if win_y is None or win_y.size == 0 or win_u is None:
-        return None
-    # FFT U and V separately and take the axis with the larger modulation.
-    # Magnitude-sqrt(U^2+V^2) does NOT modulate between opposing colors
-    # (red/cyan have the same chroma magnitude, just different
-    # directions), so per-axis FFTs are required to detect the burst.
-    u_line = win_u[win_u.shape[0] // 2, :].astype(np.float32) - tp_chart.CHROMA_CENTER
-    v_line = win_v[win_v.shape[0] // 2, :].astype(np.float32) - tp_chart.CHROMA_CENTER
-    u_peak, _, u_snr = _line_modulation(u_line, freq_MHz, chroma_sample_rate)
-    v_peak, _, v_snr = _line_modulation(v_line, freq_MHz, chroma_sample_rate)
-    if u_peak >= v_peak:
-        chroma_peak_pp, chroma_snr = u_peak, u_snr
-        chroma_detected = freq_MHz  # detected freq lookup is in _line_modulation; use expected
-    else:
-        chroma_peak_pp, chroma_snr = v_peak, v_snr
-        chroma_detected = freq_MHz
-    # Luma line at chart sample rate, same expected frequency. Non-zero
-    # luma modulation here is cross-luma / dot-crawl injected by the
-    # decoder at the chroma transitions.
-    y_line = win_y[win_y.shape[0] // 2, :]
-    luma_peak_pp, luma_detected, luma_snr = _line_modulation(
-        y_line, freq_MHz, tp_chart.NTSC_SAMPLE_RATE_MHZ
-    )
-    # Normalize chroma_pct against full chroma swing (896 codes per axis,
-    # so magnitude ~ 896 for fully-saturated alternation).
-    chroma_full = 896.0
-    chroma_pct = 100.0 * chroma_peak_pp / chroma_full
-    chroma_db = (
-        20.0 * math.log10(chroma_pct / 100.0) if chroma_pct > 0 else float("-inf")
-    )
-    luma_full = float(tp_chart.WHITE_Y10 - tp_chart.BLACK_Y10)
-    luma_pct = 100.0 * luma_peak_pp / luma_full
-    return {
-        "frequency_MHz_expected":      freq_MHz,
-        "chroma_modulation_pct":       float(chroma_pct),
-        "chroma_modulation_db":        float(chroma_db),
-        "chroma_frequency_MHz_detected": float(chroma_detected),
-        "chroma_snr_db":               float(chroma_snr),
-        "luma_dot_crawl_pct":          float(luma_pct),
-        "luma_frequency_MHz_detected": float(luma_detected),
-        "sample_box_capture":          list(box),
-    }
 
 
 # ---------------------------------------------------------------------
@@ -386,84 +258,185 @@ def measure_resolution(frames, affine, raster=None, scale_x: float = 1.0,
     }
 
 
-def measure(Y, U, V, affine, resolution=None):
-    """Per-region results in the layout older consumers read. Luma
-    entries come from the same fits as measure_resolution (pass its
-    result to avoid measuring twice)."""
-    if resolution is None:
-        resolution = measure_resolution(Y, np.asarray(affine, dtype=np.float64))
-    by_burst = {b["id"]: b for b in resolution["bursts"]}
-    regions_out = {}
-    for r in tp_chart.BURST_REGIONS:
-        box = _sample_box_capture(affine, r["ideal_box"])
-        if r["kind"] == "chroma_burst":
-            entry = _measure_chroma_burst(r, Y, U, V, box)
-            if entry is None:
-                entry = {
-                    "frequency_MHz_expected": r["frequency_MHz"],
-                    "chroma_modulation_pct":  0.0,
-                    "luma_dot_crawl_pct":     0.0,
-                    "sample_box_capture":     list(box),
-                    "error":                  "out_of_frame",
-                }
-            regions_out[r["id"]] = entry
-            continue
-        if r["kind"] == "wedge_segment":
-            amp = _interp_curve(resolution["curve"], r["frequency_MHz"])
-            resid = _interp_curve(resolution["curve"], r["frequency_MHz"],
-                                  "residual_pct")
+# ---------------------------------------------------------------------
+# chroma resolution and Y/C delay: the row-9 colour bursts
+# ---------------------------------------------------------------------
+#
+# Each burst is a sinusoid between two 75% colours, luma and chroma in
+# step. A sine fit at the burst frequency to Y, U and V gives:
+#   - chroma response: the fitted chroma amplitude against what the two
+#     colours should give at the capture's own chroma gain (flat patches
+#     are the low-frequency reference);
+#   - Y/C delay: the phase of the chroma sinusoid against the luma one.
+# The 0.5 MHz burst is blue/yellow (mostly Cb), the 1.0 and 1.5 MHz
+# bursts red/cyan (mostly Cr), so the two pairs can show different delays
+# on a component path.
+
+NS_PER_PX = 1000.0 / FS_MHZ
+CHROMA_BURST_INSET_PX = 3
+CHROMA_BURST_INSET_LINES = 3
+MIN_CHROMA_BURST_CYCLES = 1.5
+CHROMA_BURST_LABELS = {"YC_BURST_0p5MHZ": "0.5 MHz blue/yellow",
+                       "YC_BURST_1p0MHZ": "1.0 MHz red/cyan",
+                       "YC_BURST_1p5MHZ": "1.5 MHz red/cyan"}
+
+
+def _fit_phasor(row: np.ndarray, x: np.ndarray, cycles_per_px: float) -> complex:
+    """Complex amplitude c of the sinusoid in `row`, so that
+    row ~ dc + Re(c * exp(i * 2 pi * cycles_per_px * x))."""
+    sol = np.linalg.lstsq(_sine_design(x, cycles_per_px), row, rcond=None)[0]
+    return complex(sol[1], -sol[2])
+
+
+def _chroma_burst(frames, region, affine, scale_x, luma_gain, chroma_gain, raster):
+    ux0, ux1, uy0, uy1 = _usable(raster)
+    xl, yt, xr, yb = region["extent"]
+    f = region["frequency_MHz"] / scale_x
+    cpp = f / FS_MHZ
+    xc = float(affine[0, 0] * (xl + xr) / 2.0 + affine[0, 2])
+    xa = float(affine[0, 0] * (xl + CHROMA_BURST_INSET_PX) + affine[0, 2])
+    xb = float(affine[0, 0] * (xr - CHROMA_BURST_INSET_PX) + affine[0, 2])
+    full = (int(math.ceil(xa)), int(math.floor(xb)),
+            int(math.ceil(yt + CHROMA_BURST_INSET_LINES)),
+            int(math.floor(yb - CHROMA_BURST_INSET_LINES)))
+    c0, c1 = max(full[0], int(math.ceil(ux0))), min(full[1], int(math.floor(ux1)))
+    r0, r1 = max(full[2], int(math.ceil(uy0))), min(full[3], int(math.floor(uy1)))
+    out = {"id": region["id"], "label": CHROMA_BURST_LABELS.get(region["id"], region["id"]),
+           "mhz": f, "color_pair": region["color_pair"],
+           "chroma_pct": None, "chroma_db": None, "luma_pct": None,
+           "delay_ns": None, "window_capture": [c0, r0, c1 + 1, r1 + 1],
+           "status": "ok"}
+    if r1 - r0 + 1 < 4 or (c1 - c0 + 1) * cpp < MIN_CHROMA_BURST_CYCLES:
+        out["status"] = "out_of_frame"
+        return out
+    if (c0, c1, r0, r1) != full:
+        out["status"] = "partial"
+    a, b = tp_chart.YC_COLOR_PAIRS[region["color_pair"]]
+    ya, ua, va = tp_chart.rgb_norm_to_yuv10(*a)
+    yb_, ub, vb = tp_chart.rgb_norm_to_yuv10(*b)
+    dy, du, dv = ya - yb_, ua - ub, va - vb
+    dc = math.hypot(du, dv)
+    xs = np.arange(c0, c1 + 1, dtype=np.float64)
+    j0, j1 = (c0 + 1) // 2, c1 // 2              # chroma samples sit on even luma px
+    xcs = 2.0 * np.arange(j0, j1 + 1, dtype=np.float64)
+    luma, chroma = [], []
+    for Y, U, V in frames:
+        luma.append(_fit_phasor(Y[r0:r1 + 1, c0:c1 + 1].astype(np.float64).mean(axis=0),
+                                xs - xc, cpp) / (dy / 2.0))
+        cu = _fit_phasor(U[r0:r1 + 1, j0:j1 + 1].astype(np.float64).mean(axis=0),
+                         xcs - xc, cpp)
+        cv = _fit_phasor(V[r0:r1 + 1, j0:j1 + 1].astype(np.float64).mean(axis=0),
+                         xcs - xc, cpp)
+        # the part of the chroma swing that lies along the two colours
+        chroma.append((cu * du + cv * dv) / dc / (dc / 2.0))
+    ly, lc = complex(np.mean(luma)), complex(np.mean(chroma))
+    c_pct = abs(lc) / chroma_gain * 100.0
+    out.update({"chroma_pct": c_pct, "chroma_db": _db(c_pct),
+                "luma_pct": abs(ly) / luma_gain * 100.0})
+    if abs(ly) > 0.2 and abs(lc) > 0.2:
+        dphi = (np.angle(lc) - np.angle(ly) + np.pi) % (2.0 * np.pi) - np.pi
+        out["delay_ns"] = float(-dphi / (2.0 * np.pi * cpp) * NS_PER_PX)
+    return out
+
+
+def measure_chroma_resolution(frames, affine, raster=None, scale_x: float = 1.0,
+                              luma_gain: Optional[float] = None,
+                              chroma_gain: Optional[float] = None) -> Dict[str, Any]:
+    """Chroma response at 0.5, 1.0 and 1.5 MHz and the Y/C delay.
+
+    Returns bursts (in order of frequency), the chroma -3 dB point, and
+    the delay per colour pair: positive when chroma is late (displaced
+    to the right of luma)."""
+    affine = np.asarray(affine, dtype=np.float64)
+    regions = sorted((r for r in tp_chart.BURST_REGIONS if r["kind"] == "chroma_burst"),
+                     key=lambda r: r["frequency_MHz"])
+    bursts = [_chroma_burst(frames, r, affine, scale_x, luma_gain or 1.0,
+                            chroma_gain or 1.0, raster) for r in regions]
+    curve = [{"mhz": b["mhz"], "response_db": b["chroma_db"]}
+             for b in bursts if b["chroma_db"] is not None]
+    minus_3db = {"mhz": None, "limit": None, "text": "not measured"}
+    if len(curve) == len(bursts) and curve:
+        lo, hi = curve[0]["mhz"], curve[-1]["mhz"]
+        if curve[0]["response_db"] <= -3.0:
+            minus_3db = {"mhz": lo, "limit": "below_range", "text": f"<{lo:.1f} MHz"}
         else:
-            b = by_burst[r["id"]]
-            amp, resid = b["amplitude_pct"], b["residual_pct"]
-        measured = amp is not None
-        regions_out[r["id"]] = {
-            "frequency_MHz_expected": r["frequency_MHz"],
-            "frequency_MHz_detected": r["frequency_MHz"] if measured else None,
-            "modulation_pct":         float(amp) if measured else 0.0,
-            "modulation_db":          (_db(amp) if measured and amp > 0
-                                       else float("-inf")),
-            "snr_db":                 (20.0 * math.log10(max(amp, 1e-9)
-                                                         / max(resid, 1e-9))
-                                       if measured and resid is not None else 0.0),
-            "sample_box_capture":     list(box),
-        }
-        if not measured:
-            regions_out[r["id"]]["error"] = "out_of_frame"
-    summary = _summarize(regions_out)
-    # The roll-off points come from the continuous wedge curve.
-    for key, name in (("minus_3db_freq_MHz", "minus_3db"),
-                      ("minus_6db_freq_MHz", "minus_6db")):
-        c = resolution[name]
-        summary[key] = c["mhz"] if c["limit"] is None else None
-    return {"regions": regions_out, "summary": summary}
+            minus_3db = {"mhz": hi, "limit": "beyond_range", "text": f">{hi:.1f} MHz"}
+            for p, q in zip(curve, curve[1:]):
+                if q["response_db"] <= -3.0:
+                    t = (p["response_db"] + 3.0) / (p["response_db"] - q["response_db"])
+                    mhz = p["mhz"] + t * (q["mhz"] - p["mhz"])
+                    minus_3db = {"mhz": mhz, "limit": None, "text": f"{mhz:.2f} MHz"}
+                    break
 
-
-def _summarize(regions_out):
-    # The luma_response_curve only includes Y-plane bursts. Chroma bursts
-    # (Y/C timing) are reported separately because their amplitude is in
-    # different units (chroma codes vs luma codes).
-    curve = sorted(
-        ((d["frequency_MHz_expected"], d["modulation_db"])
-         for d in regions_out.values()
-         if "modulation_db" in d),
-        key=lambda p: p[0],
-    )
-
-    def _crossing(threshold_db):
-        last_above = None
-        for f, db in curve:
-            if db >= threshold_db:
-                last_above = (f, db)
-            elif last_above is not None:
-                f0, db0 = last_above
-                if db0 == db:
-                    return float(f)
-                ratio = (db0 - threshold_db) / (db0 - db)
-                return float(f0 + ratio * (f - f0))
-        return None
-
+    def pair_delay(pair):
+        vals = [b["delay_ns"] for b in bursts
+                if b["color_pair"] == pair and b["delay_ns"] is not None]
+        return float(np.mean(vals)) if vals else None
+    delays = {"red_cyan_ns": pair_delay("red_cyan"),
+              "blue_yellow_ns": pair_delay("blue_yellow")}
+    known = [v for v in delays.values() if v is not None]
+    delays["worst_ns"] = max(known, key=abs) if known else None
+    statuses = {b["status"] for b in bursts}
     return {
-        "luma_response_curve": [[float(f), float(d)] for f, d in curve],
-        "minus_3db_freq_MHz":  _crossing(-3.0),
-        "minus_6db_freq_MHz":  _crossing(-6.0),
+        "reference": "flat-patch chroma gain",
+        "bursts": bursts,
+        "minus_3db": minus_3db,
+        "delay": delays,
+        "status": ("ok" if statuses == {"ok"} else
+                   "out_of_frame" if statuses == {"out_of_frame"} else "partial"),
+    }
+
+
+# ---------------------------------------------------------------------
+# vertical resolution: the 100 / 200 / 300 TVL near-horizontal bursts
+# ---------------------------------------------------------------------
+
+VERTICAL_BURST_INSET_PX = 4
+VERTICAL_BURST_INSET_LINES = 2
+MIN_VERTICAL_BURST_COLS = 8
+
+
+def measure_vertical_resolution(frames, affine, raster=None,
+                                span: Optional[float] = None) -> Dict[str, Any]:
+    """Amplitude of the near-horizontal stripe bursts, relative to span:
+    a sine fit down every column of the burst (the stripes are tilted, so
+    the phase differs by column and is left free), median over columns."""
+    affine = np.asarray(affine, dtype=np.float64)
+    span = float(span) if span else NOMINAL_SPAN
+    Yf = _mean_luma(frames)
+    ux0, ux1, uy0, uy1 = _usable(raster)
+    bursts = []
+    for r in tp_chart.VERTICAL_BURST_REGIONS:
+        xl, yt, xr, yb = r["extent"]
+        xa = float(affine[0, 0] * (xl + VERTICAL_BURST_INSET_PX) + affine[0, 2])
+        xb = float(affine[0, 0] * (xr - VERTICAL_BURST_INSET_PX) + affine[0, 2])
+        full = (int(math.ceil(xa)), int(math.floor(xb)),
+                int(math.ceil(yt + VERTICAL_BURST_INSET_LINES)),
+                int(math.floor(yb - VERTICAL_BURST_INSET_LINES)))
+        c0, c1 = max(full[0], int(math.ceil(ux0))), min(full[1], int(math.floor(ux1)))
+        r0, r1 = max(full[2], int(math.ceil(uy0))), min(full[3], int(math.floor(uy1)))
+        cpl = (r["freq_cycles_per_row"]
+               * math.cos(math.radians(r.get("stripe_angle_deg", 0.0))))
+        out = {"id": r["id"], "tvl": r["target_tvl"], "cycles_per_line": cpl,
+               "amplitude_pct": None, "response_db": None, "residual_pct": None,
+               "window_capture": [c0, r0, c1 + 1, r1 + 1], "status": "ok"}
+        if c1 - c0 + 1 < MIN_VERTICAL_BURST_COLS or (r1 - r0 + 1) * cpl < 2.0:
+            out["status"] = "out_of_frame"
+        else:
+            if (c0, c1, r0, r1) != full:
+                out["status"] = "partial"
+            ys = np.arange(r0, r1 + 1, dtype=np.float64)
+            _, pp, res = fit_sine_rows(Yf[r0:r1 + 1, c0:c1 + 1].T, ys - ys.mean(), cpl)
+            amp = float(np.median(pp)) / span * 100.0
+            out.update({"amplitude_pct": amp, "response_db": _db(amp),
+                        "residual_pct": float(np.median(res)) / span * 100.0})
+        bursts.append(out)
+    statuses = {b["status"] for b in bursts}
+    return {
+        "reference": "capture black-to-white span",
+        "span_codes": span,
+        "bursts": bursts,
+        "response_at": {str(b["tvl"]): b["amplitude_pct"] for b in bursts},
+        "status": ("ok" if statuses == {"ok"} else
+                   "out_of_frame" if statuses == {"out_of_frame"} else "partial"),
     }

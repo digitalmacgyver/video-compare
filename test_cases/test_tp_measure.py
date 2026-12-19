@@ -195,10 +195,10 @@ def test_measure_shifted_capture_reports_position_and_measures_content(tmp_dir):
     assert len(data["grays"]) == 4 and len(data["grays_right"]) == 4
     assert data["tartan"][0]["n_frames"] == 5
     assert all(v["status"] == "ok" for v in data["region_validity"].values())
-    assert data["frequency_response"]["validity"]["status"] == "ok"
+    assert data["resolution"]["validity"]["status"] == "ok"
     assert data["pulse_response"]["regions"][0]["validity"]["status"] == "ok"
-    assert abs(data["luma_scale"]["slope"] - 1.0) < 0.01
-    assert abs(data["level_diagnosis"]["luma"]["gain"] - 1.0) < 0.01
+    assert abs(data["levels"]["luma"]["gain"] - 1.0) < 0.01
+    assert data["levels"]["matrix"]["best"] == "rec601"
 
 
 def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
@@ -239,9 +239,6 @@ def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
     for g in data["gray_levels"]:
         want = black + 0.94 * (g["ideal_y10"] - black)
         assert g["status"] == "ok" and abs(g["measured_y10"] - want) < 3.0, g
-    assert abs(data["luma_scale"]["slope"] - 0.94) < 0.01
-    assert abs(data["level_diagnosis"]["luma"]["gain"] - 0.94) < 0.01
-    assert abs(data["level_diagnosis"]["chroma"]["gain"] - 1.0) < 0.02
     # The levels block sees the same gain error and no clipping.
     lv = data["levels"]
     assert abs(lv["luma"]["gain_pct"] + 6.0) < 0.5, lv["luma"]["gain_pct"]
@@ -597,36 +594,11 @@ def test_measure_end_to_end_zero_deltas(tmp_dir):
     # stays sub-pixel.
     for g in data["grays"]:
         assert abs(g["delta_y10"]) < 2.0, g
-    # The luma_scale block should be present with sensible identity-ish values.
-    assert "luma_scale" in data and data["luma_scale"] is not None
-    ld = data["level_diagnosis"]
-    assert ld["matrix"]["best"] == "rec601"
-    assert abs(ld["luma"]["gain_db"]) < 0.1 and abs(ld["chroma"]["gain_db"]) < 0.2
-    ls = data["luma_scale"]
-    for key in ("slope", "intercept", "gain_pct_loss",
-                "predicted_y10_at_black", "predicted_y10_at_white",
-                "rms_linear", "rms_pedestal_a", "rms_pedestal_b"):
-        assert key in ls, key
-    assert abs(ls["slope"] - 1.0) < 0.01
-    assert abs(ls["intercept"]) < 2.0
-    assert ls["rms_linear"] < 2.0
-
-
-def test_fit_gray_ramp_unit_pure_gain_signature():
-    # 9% pure luma gain reduction (snellld-like signature).
-    grays = [
-        {"id": "G1", "ideal_y10": 239.2, "measured_y10": 64 + 0.91 * (239.2 - 64)},
-        {"id": "G2", "ideal_y10": 414.4, "measured_y10": 64 + 0.91 * (414.4 - 64)},
-        {"id": "G3", "ideal_y10": 589.6, "measured_y10": 64 + 0.91 * (589.6 - 64)},
-        {"id": "G4", "ideal_y10": 764.8, "measured_y10": 64 + 0.91 * (764.8 - 64)},
-    ]
-    fit = tp_measure.fit_gray_ramp(grays)
-    assert fit is not None
-    assert abs(fit["slope"] - 0.91) < 0.001
-    assert fit["rms_linear"] < 0.5
-    # Pedestal hypotheses should fit much worse than the linear model.
-    assert fit["rms_pedestal_a"] > 10 * fit["rms_linear"]
-    assert fit["rms_pedestal_b"] > 10 * fit["rms_linear"]
+    lv = data["levels"]
+    assert lv["matrix"]["best"] == "rec601"
+    assert abs(lv["luma"]["gain_db"]) < 0.1 and abs(lv["chroma"]["gain_db"]) < 0.2
+    assert abs(lv["luma"]["black_ire"]) < 0.5
+    assert lv["luma"]["fit_rms_codes"] < 2.0
 
 
 def _synthetic_patches(transform=lambda yuv: yuv):
@@ -701,11 +673,6 @@ def test_diagnose_levels_gamma_and_malformed():
     assert d["gamma"]["rms_power_law"] < 0.1 * d["gamma"]["rms_linear"]
     assert tp_measure.diagnose_levels([], []) is None
     assert tp_measure.diagnose_levels(None, None) is None
-
-
-def test_fit_gray_ramp_returns_none_on_malformed_input():
-    assert tp_measure.fit_gray_ramp([]) is None
-    assert tp_measure.fit_gray_ramp([{"id": "G1", "ideal_y10": 100, "measured_y10": 100}]) is None
 
 
 def test_measure_end_to_end_dvd_padding(tmp_dir):
@@ -859,44 +826,41 @@ def test_measure_end_to_end_includes_decoder_class(tmp_dir):
     assert abs(yc["luma_loss"]["worst_diagonal_db"]) < 0.5
 
 
-def test_measure_end_to_end_includes_artifacts(tmp_dir):
+def test_measure_end_to_end_layout_and_secondary_measurements(tmp_dir):
+    """The JSON carries its schema version and the sections in report
+    order; the measurements the old layout held are gone."""
     capture_path = os.path.join(tmp_dir, "ideal.mov")
-    json_path = os.path.join(tmp_dir, "out_art.json")
+    json_path = os.path.join(tmp_dir, "out_layout.json")
     _write_synthesized_prores(capture_path, 720, 486, frames=5)
     subprocess.run(
         ["python", "tp_measure.py", capture_path,
-         "--frame", "0", "--output", json_path],
+         "--frame", "0", "--output", json_path, "--no-overlay"],
         check=True, cwd=PROJECT_ROOT,
     )
     with open(json_path) as f:
         data = json.load(f)
-    assert "artifacts" in data
-    art = data["artifacts"]
-    assert art is not None
-    assert "regions" in art
-    assert "summary" in art
-    assert "ZP_CHROMA_LEAK" in art["regions"]
-    assert art["summary"]["zone_plate_chroma_present"] is False
-
-
-def test_measure_end_to_end_includes_frequency_response(tmp_dir):
-    capture_path = os.path.join(tmp_dir, "ideal.mov")
-    json_path = os.path.join(tmp_dir, "out_freq.json")
-    _write_synthesized_prores(capture_path, 720, 486, frames=5)
-    subprocess.run(
-        ["python", "tp_measure.py", capture_path,
-         "--frame", "0", "--output", json_path],
-        check=True, cwd=PROJECT_ROOT,
-    )
-    with open(json_path) as f:
-        data = json.load(f)
-    assert "frequency_response" in data
-    fr = data["frequency_response"]
-    assert fr is not None
-    assert "regions" in fr
-    assert "summary" in fr
-    assert "BURST_3p58" in fr["regions"]
-    assert fr["regions"]["BURST_3p58"]["modulation_pct"] > 30.0
+    assert data["_meta"]["schema_version"] == tp_measure.SCHEMA_VERSION
+    assert list(data)[:13] == [
+        "_meta", "region_validity", "resolution", "radial_wedge", "levels",
+        "gray_levels", "yc_separation", "colors", "chroma_staircase",
+        "chroma_resolution", "pulse_response", "vertical_resolution", "geometry"]
+    for old in ("luma_scale", "level_diagnosis", "frequency_response",
+                "artifacts", "yc_timing", "zone_plate", "vertical_response"):
+        assert old not in data, old
+    # the fixed bursts cross-check the wedge
+    b = {x["id"]: x for x in data["resolution"]["bursts"]}
+    assert abs(b["BURST_3p58"]["amplitude_pct"] - 100.0) < 3.0
+    # chroma resolution and Y/C delay (through a ProRes round trip)
+    cr = data["chroma_resolution"]
+    assert cr["status"] == "ok" and cr["minus_3db"]["limit"] == "beyond_range"
+    for burst in cr["bursts"]:
+        assert abs(burst["chroma_pct"] - 100.0) < 4.0, burst
+        assert abs(burst["delay_ns"]) < 10.0, burst
+    # vertical resolution
+    vr = data["vertical_resolution"]
+    assert vr["status"] == "ok"
+    for burst in vr["bursts"]:
+        assert abs(burst["amplitude_pct"] - 100.0) < 3.0, burst
 
 
 TESTS_TMPDIR = [
@@ -905,8 +869,7 @@ TESTS_TMPDIR = [
     test_measure_end_to_end_zero_deltas,
     test_measure_end_to_end_dvd_padding,
     test_measure_end_to_end_includes_geometry_block,
-    test_measure_end_to_end_includes_frequency_response,
-    test_measure_end_to_end_includes_artifacts,
+    test_measure_end_to_end_layout_and_secondary_measurements,
     test_measure_end_to_end_includes_decoder_class,
     test_measure_shifted_capture_reports_position_and_measures_content,
     test_measure_480_line_5_1_crop,
@@ -929,8 +892,6 @@ TESTS_NO_TMPDIR = [
     test_sample_region_on_synthesized_identity,
     test_sample_region_with_translation,
     test_pad_to_486_raises_on_oversized_height,
-    test_fit_gray_ramp_unit_pure_gain_signature,
-    test_fit_gray_ramp_returns_none_on_malformed_input,
     test_diagnose_levels_identity_is_nominal,
     test_diagnose_levels_luma_only_gain,
     test_diagnose_levels_chroma_gain_and_hue,

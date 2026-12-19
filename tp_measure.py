@@ -21,7 +21,12 @@ import tp_chart
 import tp_register
 
 
-_TOOL_VERSION = "tp_measure 0.1"
+_TOOL_VERSION = "tp_measure 0.2"
+# Layout of the JSON this module writes. 2: levels-first measurements in
+# physical units (resolution, levels, yc_separation, chroma_resolution,
+# vertical_resolution). Files without it predate the re-design and must
+# be re-measured.
+SCHEMA_VERSION = 2
 
 
 def _probe_stream(capture_path: str) -> Tuple[str, str]:
@@ -611,66 +616,6 @@ def _ideal_frame_md5() -> str:
     return h.hexdigest()
 
 
-def fit_gray_ramp(grays: list) -> Dict[str, Any]:
-    """Fit measured Y10 = slope * ideal_Y10 + intercept across the 4 gray steps,
-    plus report RMS residuals against two classical NTSC pedestal-mismatch
-    hypotheses. Returns a JSON-serializable dict; or None if input is malformed.
-
-    The pedestal hypotheses assume the chart is the canonical NTSC-M SW2
-    generated with 7.5 IRE setup. The 4 gray boxes are then at
-    {26, 44.5, 62.5, 81} IRE in the analog signal.
-
-      Mode A: decoder ignores setup but signal has it
-              -> Y_meas = 64 + v_IRE/100 * 876
-      Mode B: decoder expects setup but signal has none (PAL/NTSC-J)
-              -> Y_meas = 64 + (v_IRE_no_setup - 7.5)/92.5 * 876
-                 with v_IRE_no_setup in {20, 40, 60, 80}
-    """
-    import math
-    if len(grays) != 4:
-        return None
-    by_id = {g["id"]: g for g in grays}
-    pairs = []
-    for gid in ("G1", "G2", "G3", "G4"):
-        if gid not in by_id:
-            return None
-        g = by_id[gid]
-        if g.get("measured_y10") is None:
-            return None
-        pairs.append((g["ideal_y10"], g["measured_y10"]))
-    xs = [p[0] for p in pairs]
-    ys = [p[1] for p in pairs]
-    n = len(xs)
-    mx = sum(xs) / n
-    my = sum(ys) / n
-    num = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
-    den = sum((xs[i] - mx) ** 2 for i in range(n))
-    if den <= 0:
-        return None
-    slope = num / den
-    intercept = my - slope * mx
-    gain_pct_loss = (1.0 - slope) * 100.0
-    pred_black = slope * 64 + intercept
-    pred_white = slope * 940 + intercept
-
-    def _rms(predicted):
-        return math.sqrt(sum((ys[i] - predicted[i]) ** 2 for i in range(n)) / n)
-
-    pred_linear = [slope * xs[i] + intercept for i in range(n)]
-    pred_mode_a = [64 + v / 100.0 * 876 for v in (26, 44.5, 62.5, 81)]
-    pred_mode_b = [64 + (v - 7.5) / 92.5 * 876 for v in (20, 40, 60, 80)]
-    return {
-        "slope": float(slope),
-        "intercept": float(intercept),
-        "gain_pct_loss": float(gain_pct_loss),
-        "predicted_y10_at_black": float(pred_black),
-        "predicted_y10_at_white": float(pred_white),
-        "rms_linear": float(_rms(pred_linear)),
-        "rms_pedestal_a": float(_rms(pred_mode_a)),
-        "rms_pedestal_b": float(_rms(pred_mode_b)),
-    }
-
-
 # --- Signal-level diagnosis (gain / matrix / gamma hypotheses) ---------------
 # Ported from the one-off sw2_analysis hypothesis test: given the tartan and
 # gray patch measurements, decide WHY levels are off rather than just by how
@@ -1198,31 +1143,11 @@ def _measure_one_pulse(Y, region, affine):
     echo_pct = (max(echo_left or 0.0, echo_right or 0.0) / amplitude_abs * 100.0
                 if amplitude_abs > 1e-6 else None)
 
-    # Black-clipper detection — only meaningful on the black-background
-    # cell. Count footroom (Y<64), at-pedestal (Y in [63, 65]), and
-    # above-black (Y>65) pixels in the strip excluding the pulse.
-    clip_block = None
-    if region["kind"] == "pulse_white_on_black":
-        # Use only "far from pulse" pixels — the rest of the cell is
-        # supposed to be flat black background.
-        bg_mask = (np.abs(xs - center_x) > 5.0)
-        bg_vals = profile[bg_mask]
-        n_total = int(bg_vals.size)
-        n_below = int((bg_vals < tp_chart.BLACK_Y10).sum())
-        n_at    = int(((bg_vals >= tp_chart.BLACK_Y10 - 1)
-                       & (bg_vals <= tp_chart.BLACK_Y10 + 1)).sum())
-        min_bg = float(bg_vals.min()) if bg_vals.size else None
-        # A clipper pins values at exactly BLACK_Y10 with no footroom.
-        # Treat "min ≥ BLACK_Y10 − 1 AND no footroom" as clip-present.
-        clip_present = bool(min_bg is not None and min_bg >= tp_chart.BLACK_Y10 - 1
-                            and n_below == 0)
-        clip_block = {
-            "min_background_y10": min_bg,
-            "background_pixels":  n_total,
-            "below_black_pixels": n_below,
-            "at_pedestal_pixels": n_at,
-            "clip_present":       clip_present,
-        }
+    # Excursion beyond the background on the far side from the pulse:
+    # below black on the white-on-black pulse (which a black clipper
+    # removes), above white on the black-on-white pulse. Relative to the
+    # capture's own background level, so a level offset does not hide it.
+    undershoot_pct = max(0.0, -min(pre_ring_pct, post_ring_pct))
 
     return {
         "id":                region["id"],
@@ -1242,7 +1167,7 @@ def _measure_one_pulse(Y, region, affine):
         "echo_left_y10":     echo_left,
         "echo_right_y10":    echo_right,
         "echo_pct":          echo_pct,
-        "clip":              clip_block,
+        "undershoot_pct":    undershoot_pct,
         "profile":           [float(v) for v in profile.tolist()],
         "profile_x":         [float(v) for v in xs.tolist()],
     }
@@ -1407,331 +1332,16 @@ def measure_radial_wedge(Y, U, V, affine, span=None, scale_x=1.0,
     }
 
 
-YC_TIMING_BURST_IDS = ("YC_BURST_0p5MHZ", "YC_BURST_1p0MHZ",
-                       "YC_BURST_1p5MHZ")
-
-
-def measure_yc_timing(capture_path: str, frame_index: int,
-                      affine, n_frames: int = 3,
-                      row_offset: Optional[int] = None,
-                      frames: Optional[list] = None) -> Dict[str, Any]:
-    """Sample the three YC chroma bursts across `n_frames` successive
-    frames and produce the metrics the report needs:
-
-      - Per-burst single-frame chroma magnitude (the existing tp_freq
-        measurement, re-evaluated locally so we get the same numbers
-        on every frame).
-      - Per-burst dot-crawl wiggle = mean pixel-wise std-dev of Y
-        across the N frames inside the burst box. A decoder that
-        injects SC-phase-locked cross-luma at chroma transitions
-        produces a "dot crawl" pattern that advances ≈ 162° per
-        frame on NTSC, so the same pixel oscillates frame-to-frame.
-        Static patterns give a near-zero std.
-      - Chroma rolloff (-3 dB / -6 dB) interpolated from the 0.5 /
-        1.0 / 1.5 MHz chroma magnitudes (proxy for chroma bandwidth).
-
-    Uses the same affine for all frames — the SW2 chart is static
-    across the few-frame window we sample, and the YC region sits in
-    the chart interior where any sub-frame jitter is negligible.
-    """
-    import math
-    import tp_freq
-    if frames is not None:
-        # Canvases already read by the caller.
-        frames = list(frames[:n_frames])
-    else:
-        frames = []
-        for delta in range(n_frames):
-            try:
-                Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
-                                                       frame_index + delta)
-                Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
-                frames.append((Yp, Up, Vp))
-            except Exception:
-                break
-    if not frames:
-        return {"regions": [], "summary": {}}
-
-    contrast = float(tp_chart.WHITE_Y10 - tp_chart.BLACK_Y10)
-    regions_out = []
-    chroma_curve = []   # (freq_MHz, chroma_modulation_pct from frame 0)
-    for rid in YC_TIMING_BURST_IDS:
-        region_spec = next(r for r in tp_chart.BURST_REGIONS if r["id"] == rid)
-        box_ideal = region_spec["ideal_box"]
-        box_cap = tp_freq._sample_box_capture(affine, box_ideal)
-        per_frame = []
-        y_crops = []
-        for Y, U, V in frames:
-            entry = tp_freq._measure_chroma_burst(region_spec, Y, U, V, box_cap)
-            per_frame.append({
-                "chroma_modulation_pct": entry["chroma_modulation_pct"],
-                "luma_dot_crawl_pct":    entry["luma_dot_crawl_pct"],
-                "chroma_snr_db":         entry["chroma_snr_db"],
-            })
-            x, y, w, h = box_cap
-            x0 = max(0, x); y0 = max(0, y)
-            x1 = min(Y.shape[1], x + w); y1 = min(Y.shape[0], y + h)
-            if x1 > x0 and y1 > y0:
-                y_crops.append(Y[y0:y1, x0:x1].astype(np.float64))
-        # Dot-crawl wiggle: pixel-wise std across frames.
-        wiggle_pct = None
-        wiggle_max_pct = None
-        if len(y_crops) >= 2:
-            # All crops must have the same shape (same affine, same box).
-            shape = y_crops[0].shape
-            if all(c.shape == shape for c in y_crops):
-                stack = np.stack(y_crops, axis=0)
-                per_pixel_std = stack.std(axis=0)
-                wiggle_mean = float(per_pixel_std.mean())
-                wiggle_max  = float(per_pixel_std.max())
-                wiggle_pct     = float(wiggle_mean / contrast * 100.0)
-                wiggle_max_pct = float(wiggle_max  / contrast * 100.0)
-        # Frame 0 numbers serve as the single-frame headline value;
-        # the per_frame list keeps the raw per-frame data for the panel.
-        chroma_mod_f0 = per_frame[0]["chroma_modulation_pct"]
-        dot_crawl_f0  = per_frame[0]["luma_dot_crawl_pct"]
-        regions_out.append({
-            "id":              rid,
-            "frequency_MHz":   region_spec["frequency_MHz"],
-            "n_frames":        len(frames),
-            "per_frame":       per_frame,
-            "chroma_modulation_pct":     chroma_mod_f0,
-            "luma_dot_crawl_pct":        dot_crawl_f0,
-            "dot_crawl_wiggle_pct":      wiggle_pct,
-            "dot_crawl_wiggle_max_pct":  wiggle_max_pct,
-            "sample_box_capture":        list(box_cap),
-        })
-        chroma_curve.append((region_spec["frequency_MHz"], chroma_mod_f0))
-
-    # Chroma rolloff: take the max chroma % across the curve as the
-    # reference (the chart's chroma bandwidth at the easiest probe);
-    # interpolate to find where the chroma drops to 70.8 % (−3 dB)
-    # or 50 % (−6 dB) of that reference.
-    def _crossing(target_pct):
-        if len(chroma_curve) < 2:
-            return None
-        ref = max(p for _, p in chroma_curve)
-        if ref <= 0:
-            return None
-        thresh = ref * target_pct
-        prev_f, prev_p = chroma_curve[0]
-        if prev_p < thresh:
-            return None
-        for f, p in chroma_curve[1:]:
-            if p < thresh:
-                if p == prev_p:
-                    return float(f)
-                t = (prev_p - thresh) / (prev_p - p)
-                return float(prev_f + t * (f - prev_f))
-            prev_f, prev_p = f, p
-        return float(chroma_curve[-1][0])  # still above threshold at the top
-
-    minus_3db = _crossing(10 ** (-3.0 / 20.0))   # ≈ 0.708
-    minus_6db = _crossing(10 ** (-6.0 / 20.0))   # ≈ 0.501
-
-    # Mean wiggle across the 3 bursts — single composite that fits in
-    # the overall summary table.
-    wiggles = [r["dot_crawl_wiggle_pct"] for r in regions_out
-               if r["dot_crawl_wiggle_pct"] is not None]
-    mean_wiggle = float(sum(wiggles) / len(wiggles)) if wiggles else None
-    max_wiggle  = float(max(wiggles)) if wiggles else None
-
-    return {
-        "regions": regions_out,
-        "summary": {
-            "frames_used":          len(frames),
-            "chroma_minus_3db_MHz": minus_3db,
-            "chroma_minus_6db_MHz": minus_6db,
-            "mean_dot_crawl_wiggle_pct": mean_wiggle,
-            "max_dot_crawl_wiggle_pct":  max_wiggle,
-        },
-    }
-
-
-def measure_vertical_response(Y, affine) -> Dict[str, Any]:
-    """Sample the slightly-oblique horizontal-stripe bursts in cells
-    (4..6, 1) and report per-cell luma modulation as a probe of the
-    decoder's vertical-axis resolution.
-
-    Per cell: project the chart-spec box, FFT each column of the box
-    (vertical line through the burst), pick the magnitude in a narrow
-    band around the expected vertical frequency (TVL / 486 cycles
-    per row), then average the magnitudes across columns. Because
-    the bursts are oblique, each column has a different phase but
-    the FFT magnitudes are phase-independent — averaging preserves
-    the signal.
-    """
-    contrast = float(tp_chart.WHITE_Y10 - tp_chart.BLACK_Y10)
-    regions_out = []
-    for r in tp_chart.VERTICAL_BURST_REGIONS:
-        x, y, w, h = r["ideal_box"]
-        cx, cy = _apply_affine(affine, x + w / 2.0, y + h / 2.0)
-        x0 = max(0, int(round(cx - w / 2.0)))
-        y0 = max(0, int(round(cy - h / 2.0)))
-        x1 = min(Y.shape[1], x0 + w)
-        y1 = min(Y.shape[0], y0 + h)
-        if x1 <= x0 or y1 <= y0:
-            regions_out.append({
-                "id": r["id"], "target_tvl": r["target_tvl"],
-                "modulation_pct": None, "error": "out_of_frame",
-            })
-            continue
-        win = Y[y0:y1, x0:x1].astype(np.float64)
-        n_rows = win.shape[0]
-        if n_rows < 8:
-            regions_out.append({
-                "id": r["id"], "target_tvl": r["target_tvl"],
-                "modulation_pct": None, "error": "window_too_small",
-            })
-            continue
-        freq_cpr = r["freq_cycles_per_row"]
-        freqs = np.fft.rfftfreq(n_rows, d=1.0)
-        tol = max(0.04, 0.25 * freq_cpr)
-        band = np.abs(freqs - freq_cpr) <= tol
-        if not band.any():
-            band = np.zeros_like(freqs, dtype=bool)
-            band[int(np.argmin(np.abs(freqs - freq_cpr)))] = True
-        # Per-column FFT magnitude in the band; average across columns.
-        peak_amps = []
-        detected_freqs = []
-        for c in range(win.shape[1]):
-            line = win[:, c]
-            line_dm = line - line.mean()
-            spec = np.fft.rfft(line_dm)
-            mags = np.abs(spec) * 2.0 / n_rows
-            band_mags = mags[band]
-            band_freqs = freqs[band]
-            i_local = int(np.argmax(band_mags))
-            peak_amps.append(float(band_mags[i_local] * 2.0))  # → peak-to-peak
-            detected_freqs.append(float(band_freqs[i_local]))
-        mean_amp = float(np.mean(peak_amps))
-        mod_pct = float(mean_amp / contrast * 100.0)
-        detected_freq = float(np.mean(detected_freqs))
-        # SNR: compare peak amplitude with the median magnitude across all
-        # non-DC bins from a single representative column.
-        center_col = win[:, win.shape[1] // 2] - win[:, win.shape[1] // 2].mean()
-        full_spec = np.abs(np.fft.rfft(center_col)) * 2.0 / n_rows
-        noise = float(np.median(full_spec[1:])) if len(full_spec) > 1 else 0.0
-        if noise > 0:
-            snr_db = float(20.0 * np.log10(mean_amp / noise))
-        else:
-            snr_db = float("inf")
-        regions_out.append({
-            "id":              r["id"],
-            "target_tvl":      r["target_tvl"],
-            "target_freq_cycles_per_row": freq_cpr,
-            "detected_freq_cycles_per_row": detected_freq,
-            "modulation_pct":  mod_pct,
-            "modulation_pk_pk_y10": mean_amp,
-            "snr_db":          snr_db,
-            "sample_box_capture": [x0, y0, x1 - x0, y1 - y0],
-        })
-
-    valid = [r for r in regions_out if r.get("modulation_pct") is not None]
-    if not valid:
-        return {"regions": regions_out, "summary": {}}
-    pcts = [r["modulation_pct"] for r in valid]
-    summary = {
-        "mean_modulation_pct": float(sum(pcts) / len(pcts)),
-        "modulation_at_100tvl": next(
-            (r["modulation_pct"] for r in valid if r["target_tvl"] == 100),
-            None),
-        "modulation_at_200tvl": next(
-            (r["modulation_pct"] for r in valid if r["target_tvl"] == 200),
-            None),
-        "modulation_at_300tvl": next(
-            (r["modulation_pct"] for r in valid if r["target_tvl"] == 300),
-            None),
-    }
-    return {"regions": regions_out, "summary": summary}
-
-
-def measure_zone_plate(capture_path: str, frame_index: int,
-                       affine, n_frames: int = 3,
-                       row_offset: Optional[int] = None,
-                       frames: Optional[list] = None) -> Dict[str, Any]:
-    """Measure chroma RMS over the moving-zone-plate region (cells
-    3..6, 4..9) and average across `n_frames` successive frames.
-
-    The zone plate is a moving luma-only pattern. Any chroma here is
-    decoder-injected cross-color from high-frequency luma. Because
-    the pattern moves between frames, the chroma RMS varies frame-to-
-    frame; averaging gives a stable estimate of how much chroma the
-    decoder is producing on this content.
-    """
-    region = next(r for r in tp_chart.ARTIFACT_REGIONS
-                  if r["id"] == "ZP_CHROMA_LEAK")
-    box_ideal = region["ideal_box"]
-    # Project the box through the affine.
-    x, y, w, h = box_ideal
-    cx, cy = _apply_affine(affine, x + w / 2.0, y + h / 2.0)
-    box_cap = (int(round(cx - w / 2.0)),
-               int(round(cy - h / 2.0)),
-               int(w), int(h))
-
-    threshold = 15.0  # matches tp_artifacts.THRESHOLDS["T_zp_threshold"]
-    per_frame = []
-    for delta in range(n_frames):
-        if frames is not None:
-            if delta >= len(frames):
-                break
-            Yp, Up, Vp = frames[delta]
-        else:
-            try:
-                Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
-                                                       frame_index + delta)
-                Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
-            except Exception:
-                break
-        bx, by, bw, bh = box_cap
-        x0 = max(0, bx); y0 = max(0, by)
-        x1 = min(Yp.shape[1], bx + bw); y1 = min(Yp.shape[0], by + bh)
-        if x1 <= x0 or y1 <= y0:
-            continue
-        ux0 = x0 // 2; ux1 = max(ux0 + 1, x1 // 2)
-        u_win = Up[y0:y1, ux0:ux1].astype(np.float32)
-        v_win = Vp[y0:y1, ux0:ux1].astype(np.float32)
-        du = u_win - tp_chart.CHROMA_CENTER
-        dv = v_win - tp_chart.CHROMA_CENTER
-        crms = float(np.sqrt((du * du + dv * dv).mean()))
-        per_frame.append({"chroma_rms": crms})
-
-    if not per_frame:
-        return {
-            "regions_used": 1,
-            "n_frames":     0,
-            "per_frame":    [],
-            "mean_chroma_rms": None,
-            "max_chroma_rms":  None,
-            "min_chroma_rms":  None,
-            "frame_std_chroma_rms": None,
-            "chroma_present": None,
-            "threshold":      threshold,
-            "sample_box_capture": list(box_cap),
-        }
-
-    vals = [pf["chroma_rms"] for pf in per_frame]
-    mean_rms = float(sum(vals) / len(vals))
-    max_rms  = float(max(vals))
-    min_rms  = float(min(vals))
-    std_rms  = float(np.std(vals)) if len(vals) > 1 else None
-    return {
-        "n_frames":            len(per_frame),
-        "per_frame":           per_frame,
-        "mean_chroma_rms":     mean_rms,
-        "max_chroma_rms":      max_rms,
-        "min_chroma_rms":      min_rms,
-        "frame_std_chroma_rms": std_rms,
-        "chroma_present":      bool(mean_rms > threshold),
-        "threshold":           threshold,
-        "sample_box_capture":  list(box_cap),
-    }
+BLACK_UNDERSHOOT_KEPT_PCT = 0.5     # of the pulse height
 
 
 def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
     """Sample the three 2T pulse cells (white-on-black, black-on-white,
-    white-on-grey) and return per-cell amplitude, FWHM, ringing, echo,
-    and (on the black-background cell) black-clipper detection.
+    white-on-grey) and return per-cell amplitude, FWHM, ringing, echo
+    and the undershoot beyond the background.
+
+    A black clipper shows as a white-on-black pulse with no undershoot
+    below black while the white-on-grey pulse has one.
 
     The returned dict carries a `regions` list + a `summary` block with
     the headline numbers used by the overview table.
@@ -1745,6 +1355,8 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
         "wog_fwhm_ns":   None,
         "wog_ringing_pct": None,
         "wog_echo_pct":  None,
+        "wob_undershoot_pct": None,
+        "wog_undershoot_pct": None,
         "black_clipper_present": None,
     }
     wob = by_id.get("PULSE_WOB"); bow = by_id.get("PULSE_BOW")
@@ -1758,8 +1370,16 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
     if wog:
         summary["wog_ringing_pct"] = wog.get("max_ringing_pct")
         summary["wog_echo_pct"]    = wog.get("echo_pct")
-    if wob and wob.get("clip"):
-        summary["black_clipper_present"] = wob["clip"]["clip_present"]
+    if wob:
+        summary["wob_undershoot_pct"] = wob.get("undershoot_pct")
+    if wog:
+        summary["wog_undershoot_pct"] = wog.get("undershoot_pct")
+    under_black, under_grey = summary["wob_undershoot_pct"], summary["wog_undershoot_pct"]
+    if under_black is not None:
+        if under_black >= BLACK_UNDERSHOOT_KEPT_PCT:
+            summary["black_clipper_present"] = False
+        elif under_grey is not None and under_grey >= 1.0 and under_black < 0.3 * under_grey:
+            summary["black_clipper_present"] = True
 
     return {"regions": regions_out, "summary": summary}
 
@@ -1873,94 +1493,74 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     meta["tp_chart_version"] = tp_chart.TP_CHART_VERSION
     meta["tool_version"] = _TOOL_VERSION
 
-    luma_scale = fit_gray_ramp(_trusted(gray_levels))
     # Levels come first: gain, black level, what is clipped, and the
     # colours with the level error taken out.
     import tp_levels
     levels = tp_levels.analyse(frames, M, raster, colors, gray_levels, variant)
+    diagnosis = diagnose_levels(_trusted(colors), _trusted(gray_levels))
+    levels["matrix"] = diagnosis["matrix"] if diagnosis else None
 
     geometry_block = _build_geometry_block(reg_full)
-    # Luma resolution, relative to the capture's own black-to-white span.
+    # Everything below is relative to the capture's own levels.
     import tp_freq
-    span = (levels["luma"]["gain"] * float(tp_chart.Y_RANGE)
-            if levels.get("luma") else None)
-    resolution = tp_freq.measure_resolution(frames, np.asarray(M, dtype=np.float64),
-                                            raster, float(loc["scale_x"]), span)
-    stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"], resolution)
+    Mf = np.asarray(M, dtype=np.float64)
+    scale_x = float(loc["scale_x"])
+    luma_gain = levels["luma"]["gain"] if levels.get("luma") else None
+    chroma_gain = levels["chroma"]["gain"] if levels.get("chroma") else None
+    span = luma_gain * float(tp_chart.Y_RANGE) if luma_gain else None
+    resolution = tp_freq.measure_resolution(frames, Mf, raster, scale_x, span)
+    radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M, span=span,
+                                        scale_x=scale_x, variant=variant)
     # Y/C separation, and the decoder type it points to.
     import tp_artifacts
     import tp_classify
-    chroma_gain = levels["chroma"]["gain"] if levels.get("chroma") else None
-    yc_separation = tp_artifacts.measure_yc(
-        frames, np.asarray(M, dtype=np.float64), raster, span, chroma_gain,
-        resolution, variant)
+    yc_separation = tp_artifacts.measure_yc(frames, Mf, raster, span, chroma_gain,
+                                            resolution, variant)
     decoder_class = tp_classify.classify_yc(yc_separation)
     chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M, variant)
+    chroma_resolution = tp_freq.measure_chroma_resolution(
+        frames, Mf, raster, scale_x, luma_gain, chroma_gain)
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
-    radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M, span=span,
-                                        scale_x=float(loc["scale_x"]),
-                                        variant=variant)
-    yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3,
-                                  row_offset=row_offset, frames=frames)
-    zone_plate = measure_zone_plate(capture_path, frame_index, M, n_frames=3,
-                                    row_offset=row_offset, frames=frames)
-    vertical_response = measure_vertical_response(Y_p, M)
+    vertical_resolution = tp_freq.measure_vertical_resolution(frames, Mf, raster, span)
 
     # Say, next to every measurement, whether its region was all picture.
-    for block in (stage3["frequency_response"], stage3["artifacts"],
-                  chroma_staircase, pulse_response, yc_timing,
-                  vertical_response):
+    for block in (chroma_staircase, pulse_response):
         _attach_validity(block, validity)
     radial_wedge["validity"] = validity["RADIAL_WEDGE"]
     resolution["validity"] = {"status": resolution["status"],
                               "coverage": resolution["coverage"]}
-    zone_plate["validity"] = validity["ZONE_PLATE"]
 
+    meta["schema_version"] = SCHEMA_VERSION
     return {
         "_meta": meta,
         "region_validity": validity,
-        "colors": colors,
+        # 1. luma resolution
+        "resolution": resolution,
+        "radial_wedge": radial_wedge,
+        # 2. luma levels and clipping (and the chroma levels used below)
+        "levels": levels,
         "gray_levels": gray_levels,
+        # 3. Y/C separation
+        "yc_separation": yc_separation,
+        # 4. colour accuracy
+        "colors": colors,
+        "chroma_staircase": chroma_staircase,
+        # 5. chroma resolution and Y/C timing
+        "chroma_resolution": chroma_resolution,
+        # 6. transient response
+        "pulse_response": pulse_response,
+        # 7. vertical resolution
+        "vertical_resolution": vertical_resolution,
+        # 8. picture position (with _meta.raster and _meta.registration)
+        "geometry": geometry_block,
+        # 9. decoder guess
+        "decoder_class": decoder_class,
+        # every patch as sampled, for the sampling overlay
         "tartan": tartan,
         "tartan_right": tartan_right,
         "grays": grays,
         "grays_right": grays_right,
-        "levels": levels,
-        "resolution": resolution,
-        "luma_scale": luma_scale,
-        "level_diagnosis": diagnose_levels(_trusted(colors), _trusted(gray_levels)),
-        "geometry": geometry_block,
-        "frequency_response": stage3["frequency_response"],
-        "artifacts":          stage3["artifacts"],
-        "yc_separation":      yc_separation,
-        "decoder_class":      decoder_class,
-        "chroma_staircase":   chroma_staircase,
-        "pulse_response":     pulse_response,
-        "radial_wedge":       radial_wedge,
-        "yc_timing":          yc_timing,
-        "zone_plate":         zone_plate,
-        "vertical_response":  vertical_response,
     }
-
-
-def _measure_stage3(Y, U, V, affine, registration_quality_flag, resolution=None):
-    """Per-region frequency response and artifact tables (the layout the
-    report's detail tables read). Each is None on registration failure
-    or per-stage exception."""
-    out = {"frequency_response": None, "artifacts": None}
-    if affine is None or registration_quality_flag == "failed":
-        return out
-    try:
-        import tp_freq
-        out["frequency_response"] = tp_freq.measure(Y, U, V, affine, resolution)
-    except Exception as e:
-        out["frequency_response"] = {"error": str(e)}
-    try:
-        import tp_artifacts
-        out["artifacts"] = tp_artifacts.measure(Y, U, V, affine)
-    except Exception as e:
-        out["artifacts"] = {"error": str(e)}
-    return out
 
 
 def _main():

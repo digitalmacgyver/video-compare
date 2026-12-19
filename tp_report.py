@@ -90,8 +90,20 @@ def _ensure_json(capture_path: str, json_path: str, frame_index: int,
     are regenerated unconditionally (cheap, and lets the report pick
     up newly-added sidecar types without forcing a full re-measure)."""
     stem = os.path.splitext(json_path)[0]
-    if not os.path.exists(json_path) or force:
-        import tp_measure
+    import tp_measure
+    stale = False
+    if os.path.exists(json_path) and not force:
+        # A file written by an older tp_measure cannot be reported on.
+        try:
+            with open(json_path) as f:
+                version = (json.load(f).get("_meta") or {}).get("schema_version")
+        except (OSError, ValueError):
+            version = None
+        stale = version != tp_measure.SCHEMA_VERSION
+        if stale:
+            print(f"  {os.path.basename(json_path)} is from an older tp_measure: "
+                  f"measuring again")
+    if not os.path.exists(json_path) or force or stale:
         try:
             data = tp_measure.measure(capture_path, frame_index)
         except Exception as e:
@@ -111,7 +123,7 @@ def _ensure_json(capture_path: str, json_path: str, frame_index: int,
             not os.path.exists(stem + suffix)
             for suffix in tp_overview_crops.output_suffixes().values()
         )
-        needs = (force
+        needs = (force or stale
                  or not os.path.exists(stem + "_overlay.png")
                  or not os.path.exists(stem + "_fiducials.png")
                  or not os.path.exists(stem + "_wedge.png")
@@ -169,12 +181,7 @@ def main() -> None:
         sys.exit(3)
 
     import tp_compare
-    captures_data = []
-    for path in json_paths:
-        with open(path) as f:
-            cap = json.load(f)
-        cap["_source_json_path"] = path
-        captures_data.append(cap)
+    captures_data = [tp_compare.load_capture(path) for path in json_paths]
 
     html = tp_compare.render_page(captures_data)
     with open(args.output, "w") as f:

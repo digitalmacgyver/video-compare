@@ -74,6 +74,17 @@ BANDS: Dict[str, Dict[str, Any]] = {
         "label": "Subcarrier left in luma (dot crawl, hanging dots)",
         "source": "proposal",
     },
+    # --- chroma resolution, vertical resolution ---
+    "chroma_minus3db_mhz": {
+        "kind": "lower", "good": 1.0, "warn": 0.5, "unit": "MHz",
+        "label": "Chroma -3 dB point",
+        "source": "proposal; NTSC chroma is nominally 1.3 MHz (I) / 0.5 MHz (Q)",
+    },
+    "vertical_response_300_pct": {
+        "kind": "lower", "good": 90.0, "warn": 70.0, "unit": "%",
+        "label": "Vertical response at 300 TVL",
+        "source": "proposal",
+    },
     # --- transient response ---
     "ringing_2t_pct": {
         "kind": "upper", "good": 2.0, "warn": 5.0, "unit": "%",
