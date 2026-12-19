@@ -58,6 +58,22 @@ BANDS: Dict[str, Dict[str, Any]] = {
         "label": "Luma -6 dB point",
         "source": "proposal (4.2 MHz is the NTSC broadcast luma bandwidth)",
     },
+    # --- Y/C separation ---
+    "cross_color_pct": {
+        "kind": "upper", "good": 2.0, "warn": 10.0, "unit": "%",
+        "label": "Cross-colour (chroma made from luma detail)",
+        "source": "proposal",
+    },
+    "luma_loss_db": {
+        "kind": "lower", "good": -1.0, "warn": -3.0, "unit": "dB",
+        "label": "Luma detail kept near the subcarrier",
+        "source": "proposal",
+    },
+    "cross_luma_pct": {
+        "kind": "upper", "good": 1.0, "warn": 3.0, "unit": "%",
+        "label": "Subcarrier left in luma (dot crawl, hanging dots)",
+        "source": "proposal",
+    },
     # --- transient response ---
     "ringing_2t_pct": {
         "kind": "upper", "good": 2.0, "warn": 5.0, "unit": "%",

@@ -479,6 +479,41 @@ on its gray steps, which is a finding about the device, not a misplaced window.
 - Static against moving behaviour from the zone plate across frames.
 - Classifier rules rewritten on those quantities, without a single-term veto.
 
+*As built (`tp_artifacts.measure_yc`, `tp_classify.classify_yc`):*
+
+- **Cross-colour** is chroma RMS where the chart has none, as a percentage of a 100%
+  colour at the capture's own chroma gain, with the capture's chroma noise (read on plain
+  grey) reported beside it as the floor. Static: the two diagonal bursts, five
+  vertical-stripe bursts and the radial wedge. Moving: the zone plate, whose disc is
+  located in every frame so the figure does not depend on where it is.
+- **Luma lost** near the subcarrier: the diagonal bursts' amplitude from the resolution
+  fits, in dB, and the depth of any dip in the wedge between 3.2 and 4.0 MHz against a
+  line through its shoulders.
+- **Subcarrier left in luma**: a sine fit at 3.58 MHz on every row, frame by frame (dot
+  crawl inverts each frame, so averaging frames first would cancel it). The median row
+  inside flat colour is dot crawl; the strongest row across a horizontal colour edge is
+  hanging dots. The old measure was the peak-to-peak of any texture.
+- **Decoder guess**: four rules (notch, 2D comb, 3D comb, component), each the plain
+  average of ramped terms, noise floor removed first. A source with no moving pattern
+  and clean still patterns is reported as "clean on still patterns", not guessed.
+- Measured on the six devices:
+
+  | Capture | Diagonal cross-colour | Diagonal luma | Moving zone plate | Hanging dots | Guess |
+  |---|---|---|---|---|---|
+  | dps | 93% | -24 dB | 39% | 10.7% | 2D comb, plain |
+  | dvsc | 82% | -43 dB | 35% | 0.9% | 2D comb, adaptive |
+  | iq | 99% | -65 dB | 53% | 0.2% | 2D comb, adaptive |
+  | es35v | 0.8% (floor) | -0.1 dB | 38% | 0.6% | 3D comb |
+  | snellhd | 0.4% | -0.1 dB | 26% | 1.0% | 3D comb |
+  | snellld | 0.4% | -0.3 dB | 28% | 0.8% | 3D comb |
+
+  No device shows a notch (vertical stripes at 3.58 MHz pass untouched everywhere). The
+  three 2D combs turn the diagonal bursts almost entirely into colour; the three frame
+  combs are clean on still patterns and show 26-38% colour on the moving zone plate.
+  The old classifier called dps and iq "undetermined".
+- The DVD rip is marked not applicable: its zone plate does not move and the chart was
+  never composite-encoded.
+
 ### 5.7 Report
 
 - No Overall and no 0-100 category scores.

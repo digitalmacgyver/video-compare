@@ -276,6 +276,44 @@ def inject_cross_color(U, V, region_id, chroma_amp=60):
     ).astype(np.uint16)
 
 
+def draw_zone_plate(Y, center_y, center_x=None):
+    """Draw a luma zone plate disc (the synthesized chart leaves the
+    travelling one out) centred at (center_x, center_y)."""
+    zp = tp_chart.ZONE_PLATE
+    cx = zp["center_x"] if center_x is None else center_x
+    rx, ry = zp["radius_x_px"], zp["radius_y_lines"]
+    h, w = Y.shape
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    u, v = (xx - cx) / rx, (yy - center_y) / ry
+    inside = u * u + v * v <= 1.0
+    mid = 0.5 * (tp_chart.BLACK_Y10 + tp_chart.WHITE_Y10)
+    amp = 0.5 * (tp_chart.WHITE_Y10 - tp_chart.BLACK_Y10)
+    plate = mid + amp * np.cos(np.pi * 9.0 * (u * u + v * v))
+    Y[inside] = np.rint(plate[inside]).astype(Y.dtype)
+    return inside
+
+
+def inject_chroma_offset(U, V, box, du, dv):
+    """Add a constant chroma offset over a luma-coordinate box
+    (x, y, w, h): colour where the chart has none."""
+    x, y, w, h = box
+    c0, c1 = x // 2, (x + w + 1) // 2
+    for plane, d in ((U, du), (V, dv)):
+        win = plane[y:y + h, c0:c1].astype(np.int32) + int(d)
+        plane[y:y + h, c0:c1] = np.clip(win, 0, 1023).astype(plane.dtype)
+
+
+def inject_subcarrier_luma(Y, box, amplitude, phase=0.0):
+    """Add a sinusoid at the colour subcarrier frequency to luma over a
+    box (x, y, w, h): what a decoder leaves when chroma leaks into luma."""
+    x, y, w, h = box
+    xs = np.arange(x, x + w, dtype=np.float64)
+    wave = amplitude * np.cos(2.0 * np.pi * 3.579545 / tp_chart.NTSC_SAMPLE_RATE_MHZ
+                              * xs + phase)
+    win = Y[y:y + h, x:x + w].astype(np.float64) + wave[None, :]
+    Y[y:y + h, x:x + w] = np.clip(np.rint(win), 0, 1023).astype(Y.dtype)
+
+
 # =====================================================================
 # Capture simulation (picture position, blanking, levels, clipping)
 # =====================================================================

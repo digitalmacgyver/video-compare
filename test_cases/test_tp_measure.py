@@ -849,11 +849,14 @@ def test_measure_end_to_end_includes_decoder_class(tmp_dir):
     assert "decoder_class" in data
     dc = data["decoder_class"]
     assert dc is not None
-    assert dc["decoder_class"] in (
-        "notch", "line_comb", "temporal_comb_or_adaptive", "undetermined"
-    )
+    # The ideal chart is clean and has no moving zone plate.
+    assert dc["decoder_class"] == "clean_static", dc
     assert "evidence" in dc
     assert "candidate_confidences" in dc["evidence"]
+    yc = data["yc_separation"]
+    assert yc["applicable"] and yc["cross_color"]["static_diagonal_pct"] < 1.0
+    assert yc["cross_color"]["zone_plate"]["status"] == "not_found"
+    assert abs(yc["luma_loss"]["worst_diagonal_db"]) < 0.5
 
 
 def test_measure_end_to_end_includes_artifacts(tmp_dir):

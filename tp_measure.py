@@ -1887,6 +1887,14 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     resolution = tp_freq.measure_resolution(frames, np.asarray(M, dtype=np.float64),
                                             raster, float(loc["scale_x"]), span)
     stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"], resolution)
+    # Y/C separation, and the decoder type it points to.
+    import tp_artifacts
+    import tp_classify
+    chroma_gain = levels["chroma"]["gain"] if levels.get("chroma") else None
+    yc_separation = tp_artifacts.measure_yc(
+        frames, np.asarray(M, dtype=np.float64), raster, span, chroma_gain,
+        resolution, variant)
+    decoder_class = tp_classify.classify_yc(yc_separation)
     chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M, variant)
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
     radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M, span=span,
@@ -1924,7 +1932,8 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
         "geometry": geometry_block,
         "frequency_response": stage3["frequency_response"],
         "artifacts":          stage3["artifacts"],
-        "decoder_class":      stage3["decoder_class"],
+        "yc_separation":      yc_separation,
+        "decoder_class":      decoder_class,
         "chroma_staircase":   chroma_staircase,
         "pulse_response":     pulse_response,
         "radial_wedge":       radial_wedge,
@@ -1935,10 +1944,10 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
 
 
 def _measure_stage3(Y, U, V, affine, registration_quality_flag, resolution=None):
-    """Run the Stage 3 measurement layer (frequency response + artifacts +
-    decoder-class classification). Returns a dict with three keys; each is
-    None on registration failure or per-stage exception."""
-    out = {"frequency_response": None, "artifacts": None, "decoder_class": None}
+    """Per-region frequency response and artifact tables (the layout the
+    report's detail tables read). Each is None on registration failure
+    or per-stage exception."""
+    out = {"frequency_response": None, "artifacts": None}
     if affine is None or registration_quality_flag == "failed":
         return out
     try:
@@ -1951,15 +1960,6 @@ def _measure_stage3(Y, U, V, affine, registration_quality_flag, resolution=None)
         out["artifacts"] = tp_artifacts.measure(Y, U, V, affine)
     except Exception as e:
         out["artifacts"] = {"error": str(e)}
-    try:
-        import tp_classify
-        if (out["frequency_response"] and "regions" in out["frequency_response"]
-                and out["artifacts"] and "regions" in out["artifacts"]):
-            out["decoder_class"] = tp_classify.classify(
-                out["frequency_response"], out["artifacts"]
-            )
-    except Exception as e:
-        out["decoder_class"] = {"error": str(e)}
     return out
 
 
@@ -1999,6 +1999,19 @@ def _main():
         r42 = res["response_at"]["4.2"]["response_db"]
         print(f"  resolution: -6 dB at {res['minus_6db']['text']}"
               + (f", {r42:+.1f} dB at 4.2 MHz" if r42 is not None else ""))
+    yc = data.get("yc_separation") or {}
+    dc = data.get("decoder_class") or {}
+    if yc.get("applicable"):
+        xc = yc["cross_color"]
+        parts = []
+        if xc.get("static_diagonal_pct") is not None:
+            parts.append(f"cross-colour {xc['static_diagonal_pct']:.0f}% static")
+        if xc.get("moving_pct") is not None:
+            parts.append(f"{xc['moving_pct']:.0f}% moving")
+        print(f"  Y/C separation: {', '.join(parts) or 'not measured'}; "
+              f"decoder guess: {dc.get('label', '?')}")
+    elif yc:
+        print("  Y/C separation: not applicable")
     for alert in lv.get("alerts", []):
         print(f"  ALERT: {alert}")
     for note in lv.get("headroom_notes", []):
