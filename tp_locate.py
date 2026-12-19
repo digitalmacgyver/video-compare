@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""tp_locate: find where the SW2 chart sits in a captured raster.
+
+Capture devices differ from one another by where they put the picture,
+not by how they distort it: a whole number of lines up or down, a
+fraction of a pixel sideways, and at most a fraction of a percent of
+horizontal scale (analogue against digitally stored chart). They do not
+rotate, skew or stretch the picture vertically. The locator therefore
+fits exactly that:
+
+    capture_row = chart_row + row_offset                   (whole lines)
+    capture_x   = CX + shift_x + scale_x * (chart_x - CX)  (sub-pixel)
+
+Rotation / skew is estimated only as a diagnostic and is never used to
+place a measurement window.
+
+Method
+  1. Darkness maps: each pixel as a fraction of the way from the frame's
+     grey background to its black, so the fit is independent of the
+     capture's levels.
+  2. Row offset: correlate the per-row mean darkness with the ideal
+     chart's over whole-line shifts. The grid lines every 54 rows make
+     this sharp; the tartan, pulses and PLUGE make it unambiguous.
+  3. Horizontal shift and scale: sub-pixel centroid of every vertical
+     grid-line segment (one per cell row where the line exists), then a
+     robust straight-line fit of measured against chart position.
+  4. Self-checks: fit residual, number of segments, margin of the row
+     correlation, and correlation of the whole frame with the ideal.
+
+The result also carries a raster report: what part of the chart is
+actually present in the capture.
+
+CLI:
+    python tp_locate.py capture.mov [--frame N]
+"""
+
+from __future__ import annotations
+from typing import Any, Dict, Optional, Tuple
+import numpy as np
+
+import tp_chart
+
+CX = 359.5                 # centre of the 720-sample line; scale pivot
+MAX_ROW_SEARCH = 40
+MAX_COL_SEARCH = 24
+DARK_THRESHOLD = 0.75      # darkness above which a pixel counts as dark
+EDGE_DARK_FRACTION = 0.97  # a row / column this dark is blanking or border
+SEGMENT_HALF_WINDOW = 7
+
+RESIDUAL_OK_PX = 0.35
+MIN_SEGMENTS_OK = 12
+MIN_SEGMENTS = 4
+CORRELATION_OK = 0.60
+CORRELATION_FAIL = 0.30
+SKEW_OK_PX_PER_100_LINES = 0.30
+
+
+# ---------------------------------------------------------------------
+# darkness maps and ideal profiles
+# ---------------------------------------------------------------------
+
+def darkness(Y: np.ndarray) -> Tuple[np.ndarray, float, float]:
+    """Map luma to 0 (grey background) .. 1 (black). Returns
+    (D, grey_level, black_level). Levels come from the frame itself: the
+    grey background is its most common value and black its darkest
+    substantial population, so gain and offset errors drop out."""
+    y = Y.astype(np.float32)
+    grey = float(np.median(y))
+    black = float(np.percentile(y, 1.0))
+    span = max(grey - black, 1.0)
+    D = np.clip((grey - y) / span, 0.0, 1.0)
+    return D, grey, black
+
+
+_IDEAL_CACHE: Dict[str, Any] = {}
+
+
+def _ideal() -> Dict[str, Any]:
+    if not _IDEAL_CACHE:
+        import tp_synthesize
+        Yi, _, _ = tp_synthesize.synthesize(720, 486)
+        D, _, _ = darkness(Yi)
+        _IDEAL_CACHE["Y"] = Yi
+        _IDEAL_CACHE["D"] = D
+        _IDEAL_CACHE["row_dark"] = D[:, 8:712].mean(axis=1)
+    return _IDEAL_CACHE
+
+
+def _ncc(a: np.ndarray, b: np.ndarray) -> float:
+    a = a - a.mean()
+    b = b - b.mean()
+    den = float(np.sqrt((a * a).sum() * (b * b).sum()))
+    return float((a * b).sum() / den) if den > 1e-9 else 0.0
+
+
+# ---------------------------------------------------------------------
+# step 2: whole-line vertical offset
+# ---------------------------------------------------------------------
+
+def _find_row_offset(D: np.ndarray) -> Tuple[Optional[int], float, float]:
+    """Return (row_offset, best_ncc, margin). capture_row = chart_row +
+    row_offset. margin is best minus the best score at any other shift
+    more than one line away."""
+    h = D.shape[0]
+    cap = D[:, 8:712].mean(axis=1)
+    ideal = _ideal()["row_dark"]
+    scores = {}
+    for s in range(-MAX_ROW_SEARCH, MAX_ROW_SEARCH + 1):
+        c0 = max(0, s)
+        c1 = min(h, 486 + s)
+        if c1 - c0 < 200:
+            continue
+        scores[s] = _ncc(cap[c0:c1], ideal[c0 - s:c1 - s])
+    if not scores:
+        return None, 0.0, 0.0
+    best = max(scores, key=lambda k: scores[k])
+    others = [v for k, v in scores.items() if abs(k - best) > 1]
+    margin = scores[best] - (max(others) if others else 0.0)
+    return int(best), float(scores[best]), float(margin)
+
+
+# ---------------------------------------------------------------------
+# canvas: the capture re-indexed by chart row
+# ---------------------------------------------------------------------
+
+def to_canvas(Y: np.ndarray, U: np.ndarray, V: np.ndarray, row_offset: int):
+    """Re-index a capture by chart row: returns 486-row planes in which
+    chart row r is row r, plus a boolean array marking which rows hold
+    captured picture. Rows the capture does not contain are filled with
+    the grey background / neutral chroma and marked False."""
+    h = Y.shape[0]
+    Yc = np.full((486, Y.shape[1]), tp_chart.GREY_BACKGROUND_Y10, dtype=Y.dtype)
+    Uc = np.full((486, U.shape[1]), tp_chart.CHROMA_CENTER, dtype=U.dtype)
+    Vc = np.full((486, V.shape[1]), tp_chart.CHROMA_CENTER, dtype=V.dtype)
+    rows_present = np.zeros(486, dtype=bool)
+    r0 = max(0, -row_offset)
+    r1 = min(486, h - row_offset)
+    if r1 > r0:
+        Yc[r0:r1] = Y[r0 + row_offset:r1 + row_offset]
+        Uc[r0:r1] = U[r0 + row_offset:r1 + row_offset]
+        Vc[r0:r1] = V[r0 + row_offset:r1 + row_offset]
+        rows_present[r0:r1] = True
+    return Yc, Uc, Vc, rows_present
+
+
+# ---------------------------------------------------------------------
+# step 3: horizontal shift and scale
+# ---------------------------------------------------------------------
+
+def _coarse_shift_x(Dc: np.ndarray, rows_ok: np.ndarray) -> int:
+    cap = Dc[rows_ok].mean(axis=0)
+    ideal = _ideal()["D"][rows_ok].mean(axis=0)
+    best, best_score = 0, -2.0
+    w = cap.shape[0]
+    for dx in range(-MAX_COL_SEARCH, MAX_COL_SEARCH + 1):
+        c0 = max(0, dx)
+        c1 = min(w, w + dx)
+        score = _ncc(cap[c0:c1], ideal[c0 - dx:c1 - dx])
+        if score > best_score:
+            best, best_score = dx, score
+    return best
+
+
+def _segment_centroid(Dc, rows, x_expected) -> Optional[Tuple[float, float]]:
+    """Sub-pixel centre of a vertical grid-line segment. The profile is
+    the median over the segment's rows, which removes anything that
+    crosses the line (the big circle, text). Returns (x, depth) or None
+    when there is no clean, isolated dip."""
+    w = Dc.shape[1]
+    xe = int(round(x_expected))
+    x0 = max(0, xe - SEGMENT_HALF_WINDOW)
+    x1 = min(w, xe + SEGMENT_HALF_WINDOW + 1)
+    if x1 - x0 < 2 * SEGMENT_HALF_WINDOW + 1:
+        return None
+    prof = np.median(Dc[rows, x0:x1], axis=0)
+    i = int(np.argmax(prof))
+    depth = float(prof[i])
+    if depth < 0.5:
+        return None
+    # The dip must be isolated: grey within the window on both sides.
+    if i < 3 or i > len(prof) - 4:
+        return None
+    if prof[:i - 2].min() > 0.2 or prof[i + 3:].min() > 0.2:
+        return None
+    lo, hi = i, i
+    while lo > 0 and prof[lo - 1] > 0.1:
+        lo -= 1
+    while hi < len(prof) - 1 and prof[hi + 1] > 0.1:
+        hi += 1
+    if hi - lo + 1 > 8:
+        return None             # too wide to be a 2T grid line
+    wts = prof[lo:hi + 1]
+    xs = np.arange(x0 + lo, x0 + hi + 1, dtype=np.float64)
+    return float((wts * xs).sum() / wts.sum()), depth
+
+
+def _measure_segments(Dc, rows_present, dx_coarse):
+    """Centroid of every vertical grid-line segment that exists. Returns
+    a list of (chart_x, measured_x, row_centre)."""
+    out = []
+    for k in range(tp_chart.GRID_COLS + 1):
+        xk = tp_chart.grid_x(k)
+        for r in range(1, tp_chart.GRID_ROWS + 1):
+            if (r, k) in tp_chart.GRID_NO_VLINE:
+                continue
+            y0 = int(tp_chart.grid_y(r - 1) + 0.5) + 4
+            y1 = int(tp_chart.grid_y(r) + 0.5) - 4
+            rows = np.arange(y0, y1)
+            rows = rows[rows_present[rows]]
+            if rows.size < 16:
+                continue
+            got = _segment_centroid(Dc, rows, xk + dx_coarse)
+            if got is None:
+                continue
+            out.append((xk, got[0], float(rows.mean())))
+    return out
+
+
+def _fit_horizontal(segments, dx_coarse):
+    """Robust fit of measured_x = CX + shift + scale * (chart_x - CX).
+    Returns a dict with shift, scale, rms, n_used, n_found, skew."""
+    n_found = len(segments)
+    if n_found < MIN_SEGMENTS:
+        return {"shift_x": float(dx_coarse), "scale_x": 1.0, "rms_px": None,
+                "n_used": 0, "n_found": n_found, "skew_px_per_100_lines": None,
+                "scale_fitted": False}
+    a = np.array(segments, dtype=np.float64)
+    xc = a[:, 0] - CX
+    ym = a[:, 1] - CX
+    yy = a[:, 2]
+    keep = np.ones(len(a), dtype=bool)
+    span = xc.max() - xc.min()
+    fit_scale = n_found >= 8 and span > 300.0
+    shift, scale = float(np.median(ym - xc)), 1.0
+    for _ in range(6):
+        if fit_scale and keep.sum() >= 6:
+            A = np.stack([np.ones(keep.sum()), xc[keep]], axis=1)
+            shift, scale = (float(v) for v in
+                            np.linalg.lstsq(A, ym[keep], rcond=None)[0])
+        else:
+            scale = 1.0
+            shift = float(np.median(ym[keep] - xc[keep]))
+        res = ym - (shift + scale * xc)
+        sigma = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+        new_keep = np.abs(res) <= max(0.4, 3.0 * sigma)
+        if new_keep.sum() < MIN_SEGMENTS or (new_keep == keep).all():
+            break
+        keep = new_keep
+    res = ym - (shift + scale * xc)
+    rms = float(np.sqrt((res[keep] ** 2).mean()))
+    skew = None
+    if keep.sum() >= 8 and np.ptp(yy[keep]) > 150:
+        slope = float(np.polyfit(yy[keep] - 243.0, res[keep], 1)[0])
+        skew = slope * 100.0
+    return {"shift_x": shift, "scale_x": scale, "rms_px": rms,
+            "n_used": int(keep.sum()), "n_found": n_found,
+            "skew_px_per_100_lines": skew, "scale_fitted": bool(fit_scale)}
+
+
+# ---------------------------------------------------------------------
+# step 4: checks and raster report
+# ---------------------------------------------------------------------
+
+def _ideal_correlation(Dc, rows_present, shift_x, scale_x) -> float:
+    """Correlation between the capture and the ideal chart placed by the
+    fitted model, over everything except the moving zone plate."""
+    import cv2
+    M = np.float32([[scale_x, 0.0, CX + shift_x - scale_x * CX], [0.0, 1.0, 0.0]])
+    Di = cv2.warpAffine(_ideal()["D"], M, (720, 486), flags=cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT, borderValue=1.0)
+    mask = np.zeros((486, 720), dtype=bool)
+    mask[rows_present, 8:712] = True
+    zx, zy, zw, zh = tp_chart.ZONE_PLATE["travel_box"]
+    mask[zy:zy + zh, zx - 4:zx + zw + 4] = False
+    if mask.sum() < 10000:
+        return 0.0
+    return _ncc(Dc[mask], Di[mask])
+
+
+def detect_variant(Yc: np.ndarray, rows_present: np.ndarray, shift_x: float,
+                   scale_x: float, grey: float, black: float) -> str:
+    """Which chart variant a located capture shows. The standard chart
+    draws its boundary arrows black on grey; the DVD variant draws them
+    white in a black box. Looks at the middle of each arrow's base."""
+    votes = {"standard": 0, "dvd": 0}
+    span = max(grey - black, 1.0)
+    for tri in tp_chart.BOUNDARY_TRIANGLES:
+        cx, back_y = tri["ideal_back_midpoint"]
+        x = int(round(CX + shift_x + scale_x * (cx - CX)))
+        toward_apex = -1 if tri["orientation"] == "apex_up" else 1
+        rows = [int(back_y) + toward_apex * k for k in (4, 5, 6)]
+        rows = [r for r in rows if 0 <= r < 486 and rows_present[r]]
+        if not rows or not (2 <= x < Yc.shape[1] - 2):
+            continue
+        level = float(np.median(Yc[rows, x - 2:x + 3]))
+        if level > grey + 0.5 * span:
+            votes["dvd"] += 1
+        elif level < grey - 0.5 * span:
+            votes["standard"] += 1
+    return "dvd" if votes["dvd"] > votes["standard"] else "standard"
+
+
+def _edge_run(flags) -> int:
+    n = 0
+    for f in flags:
+        if not f:
+            break
+        n += 1
+    return n
+
+
+def _raster_report(D, row_offset, shift_x, scale_x) -> Dict[str, Any]:
+    """What part of the chart the capture holds. D is the darkness map of
+    the capture in its own rows."""
+    h, w = D.shape
+    dark = D > DARK_THRESHOLD
+    # Dark rows / columns at each edge of the raster (blanking, or the
+    # chart's own black border).
+    row_dark = dark[:, 16:704].mean(axis=1) >= EDGE_DARK_FRACTION
+    top = _edge_run(row_dark)
+    bottom = _edge_run(row_dark[::-1])
+    inner = slice(min(top + 2, h - 1), max(h - bottom - 2, top + 3))
+    col_dark = dark[inner].mean(axis=0) >= EDGE_DARK_FRACTION
+    left = _edge_run(col_dark)
+    right = _edge_run(col_dark[::-1])
+
+    # Chart rows 0 and 485 are the chart's own black border, so a dark
+    # run at an edge only counts as lost picture when it reaches past
+    # that row. Rows of the chart that fall outside the raster are lost
+    # outright.
+    first_dark_free = top - row_offset          # first chart row below the top dark run
+    first_visible = max(0, -row_offset)
+    if first_dark_free > 1:
+        first_visible = max(first_visible, first_dark_free)
+    last_dark_free = (h - 1 - bottom) - row_offset
+    last_visible = min(485, (h - 1) - row_offset)
+    if last_dark_free < 484:
+        last_visible = min(last_visible, last_dark_free)
+    lost_top = first_visible
+    lost_bottom = 485 - last_visible
+    off_top = min(lost_top, max(0, -row_offset))
+    off_bottom = min(lost_bottom, max(0, 485 + row_offset - (h - 1)))
+    blanked_top = lost_top - off_top
+    blanked_bottom = lost_bottom - off_bottom
+
+    # Horizontally: where the chart's left / right edges fall in the
+    # capture, and how many columns beyond the chart's own border are dark.
+    def to_capture_x(x):
+        return CX + shift_x + scale_x * (x - CX)
+
+    def to_chart_x(c):
+        return CX + (c - CX - shift_x) / scale_x
+
+    chart_left = to_capture_x(tp_chart.CHART_BOX["left"])
+    chart_right = to_capture_x(tp_chart.CHART_BOX["right"])
+    # The border line itself reads dark for about 1.6 px either side of
+    # its centre.
+    expect_left = max(0, int(np.floor(chart_left + 1.6)) + 1)
+    expect_right = max(0, (w - 1) - int(np.ceil(chart_right - 1.6)) + 1)
+    lost_left = max(0, left - expect_left)
+    lost_right = max(0, right - expect_right)
+
+    return {
+        "raster": [int(w), int(h)],
+        "row_offset": int(row_offset),
+        "shift_y_lines": int(row_offset),
+        "shift_x_px": float(shift_x),
+        "shift_x_ns": float(shift_x / tp_chart.NTSC_SAMPLE_RATE_MHZ * 1000.0),
+        "scale_x": float(scale_x),
+        "field_parity_swapped": bool(row_offset % 2),
+        "dark_edges": {"left": int(left), "right": int(right),
+                       "top": int(top), "bottom": int(bottom)},
+        "lines_off_raster": {"top": int(off_top), "bottom": int(off_bottom)},
+        "lines_blanked": {"top": int(blanked_top), "bottom": int(blanked_bottom)},
+        "lines_lost": {"top": int(lost_top), "bottom": int(lost_bottom)},
+        "px_lost": {"left": int(lost_left), "right": int(lost_right)},
+        "chart_rows_visible": [int(lost_top), int(485 - lost_bottom)],
+        "chart_cols_visible": [float(to_chart_x(left)) if lost_left else
+                               float(tp_chart.CHART_BOX["left"]),
+                               float(to_chart_x(w - 1 - right)) if lost_right else
+                               float(tp_chart.CHART_BOX["right"])],
+    }
+
+
+def valid_box(raster: Dict[str, Any]) -> Dict[str, float]:
+    """The rectangle of the canvas (chart rows, capture columns) that
+    holds real picture: inside the raster and clear of blanking."""
+    w = raster["raster"][0]
+    de = raster["dark_edges"]
+    lost = raster["px_lost"]
+    x0 = float(de["left"]) if lost["left"] else 0.0
+    x1 = float(w - 1 - de["right"]) if lost["right"] else float(w - 1)
+    y0, y1 = raster["chart_rows_visible"]
+    return {"x0": x0, "x1": x1, "y0": float(y0), "y1": float(y1)}
+
+
+# ---------------------------------------------------------------------
+# public entry point
+# ---------------------------------------------------------------------
+
+def locate(Y: np.ndarray) -> Dict[str, Any]:
+    """Locate the chart in a capture's luma plane (any height up to 526
+    lines, 720 wide). Returns a dict:
+
+      row_offset, shift_x, scale_x   the placement model
+      chart_variant                  "standard" or "dvd" (tp_chart.CHART_VARIANTS)
+      affine_matrix                  2x3, maps chart coords to CANVAS
+                                     coords (see to_canvas): horizontal
+                                     terms only, rows are already aligned
+      quality_flag / quality_reason  ok | degraded | failed
+      checks                         the numbers behind the flag
+      raster                         the raster report
+    """
+    if Y.shape[1] != 720:
+        raise ValueError(f"unexpected width {Y.shape[1]}; expected 720")
+    D, grey, black = darkness(Y)
+    result: Dict[str, Any] = {
+        "method": "picture_locator", "chart_variant": None,
+        "row_offset": None, "shift_x": None, "scale_x": None,
+        "affine_matrix": None, "quality_flag": "failed",
+        "quality_reason": None, "checks": {}, "raster": None,
+        "levels": {"grey": grey, "black": black},
+    }
+    if grey - black < 60:
+        result["quality_reason"] = "no chart: frame has no grey/black contrast"
+        return result
+
+    row_offset, row_ncc, row_margin = _find_row_offset(D)
+    if row_offset is None:
+        result["quality_reason"] = "raster too small to hold the chart"
+        return result
+    Dc, _, _, rows_present = to_canvas(D, D[:, ::2], D[:, ::2], row_offset)
+    Yc, _, _, _ = to_canvas(Y, Y[:, ::2], Y[:, ::2], row_offset)
+    # to_canvas fills absent rows with luma grey; in a darkness map that
+    # must be 0 (grey).
+    Dc = Dc.astype(np.float32)
+    Dc[~rows_present] = 0.0
+
+    dx = _coarse_shift_x(Dc, rows_present)
+    segments = _measure_segments(Dc, rows_present, dx)
+    fit = _fit_horizontal(segments, dx)
+    shift_x, scale_x = fit["shift_x"], fit["scale_x"]
+    corr = _ideal_correlation(Dc, rows_present, shift_x, scale_x)
+
+    checks = {
+        "row_correlation": row_ncc,
+        "row_correlation_margin": row_margin,
+        "segments_found": fit["n_found"],
+        "segments_used": fit["n_used"],
+        "residual_rms_px": fit["rms_px"],
+        "scale_fitted": fit["scale_fitted"],
+        "skew_px_per_100_lines": fit["skew_px_per_100_lines"],
+        "ideal_correlation": corr,
+    }
+    reasons_fail = []
+    reasons_degraded = []
+    if fit["n_used"] < MIN_SEGMENTS:
+        reasons_fail.append(f"only {fit['n_used']} grid-line segments found")
+    if corr < CORRELATION_FAIL:
+        reasons_fail.append(f"frame does not match the chart (correlation {corr:.2f})")
+    if row_margin < 0.05:
+        reasons_fail.append("vertical position ambiguous")
+    if fit["n_used"] < MIN_SEGMENTS_OK:
+        reasons_degraded.append(f"{fit['n_used']} grid-line segments (want {MIN_SEGMENTS_OK})")
+    if fit["rms_px"] is not None and fit["rms_px"] > RESIDUAL_OK_PX:
+        reasons_degraded.append(f"grid-line residual {fit['rms_px']:.2f} px")
+    if corr < CORRELATION_OK:
+        reasons_degraded.append(f"correlation with ideal {corr:.2f}")
+    skew = fit["skew_px_per_100_lines"]
+    if skew is not None and abs(skew) > SKEW_OK_PX_PER_100_LINES:
+        reasons_degraded.append(f"picture skew {skew:+.2f} px per 100 lines")
+
+    if reasons_fail:
+        flag, reason = "failed", "; ".join(reasons_fail)
+    elif reasons_degraded:
+        flag, reason = "degraded", "; ".join(reasons_degraded)
+    else:
+        flag, reason = "ok", None
+
+    result.update({
+        "chart_variant": detect_variant(Yc, rows_present, shift_x, scale_x,
+                                        grey, black),
+        "row_offset": int(row_offset),
+        "shift_x": float(shift_x),
+        "scale_x": float(scale_x),
+        "affine_matrix": np.array(
+            [[scale_x, 0.0, CX + shift_x - scale_x * CX], [0.0, 1.0, 0.0]],
+            dtype=np.float64),
+        "quality_flag": flag,
+        "quality_reason": reason,
+        "checks": checks,
+        "raster": _raster_report(D, row_offset, shift_x, scale_x),
+    })
+    result["raster"]["skew_px_per_100_lines"] = skew
+    result["raster"]["valid_box"] = valid_box(result["raster"])
+    return result
+
+
+def describe(raster: Dict[str, Any]) -> list:
+    """Plain-language notes about the picture position, for reports."""
+    notes = []
+    lost = raster["lines_lost"]
+    off = raster["lines_off_raster"]
+    blanked = raster["lines_blanked"]
+    for edge in ("top", "bottom"):
+        if lost[edge]:
+            parts = []
+            if off[edge]:
+                parts.append(f"{off[edge]} off-raster")
+            if blanked[edge]:
+                parts.append(f"{blanked[edge]} blanked")
+            notes.append(f"{edge} {lost[edge]} chart line"
+                         f"{'s' if lost[edge] != 1 else ''} missing ({', '.join(parts)})")
+    for edge in ("left", "right"):
+        if raster["px_lost"][edge]:
+            notes.append(f"{edge} {raster['px_lost'][edge]} px blanked")
+    s = raster["row_offset"]
+    if s and raster["raster"][1] == 486:
+        notes.append(f"picture {abs(s)} line{'s' if abs(s) != 1 else ''} "
+                     f"{'low' if s > 0 else 'high'}")
+    if abs(raster["shift_x_px"]) >= 0.5:
+        notes.append(f"picture {abs(raster['shift_x_px']):.1f} px "
+                     f"{'right' if raster['shift_x_px'] > 0 else 'left'}")
+    if abs(raster["scale_x"] - 1.0) >= 0.002:
+        notes.append(f"horizontal scale {raster['scale_x']:.4f}")
+    return notes
+
+
+def _main():
+    import argparse
+    import json
+    import tp_measure
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    ap.add_argument("capture")
+    ap.add_argument("--frame", type=int, default=0)
+    args = ap.parse_args()
+    Y, _, _, _ = tp_measure.extract_frame(args.capture, args.frame)
+    r = locate(Y)
+    r["affine_matrix"] = (r["affine_matrix"].tolist()
+                          if r["affine_matrix"] is not None else None)
+    print(json.dumps(r, indent=2))
+    if r["raster"]:
+        for n in describe(r["raster"]):
+            print("note:", n)
+
+
+if __name__ == "__main__":
+    _main()

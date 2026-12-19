@@ -57,13 +57,15 @@ def test_extract_frame_yuv422p10le_720x486(tmp_dir):
     assert abs(int(Y[cy, cx]) - yel["expected"]["y10"]) < 5
 
 
-def test_pad_to_486_centers_grey():
+def test_pad_to_486_centers_when_no_chart_found():
+    # A frame with no chart in it cannot be located; it is centred.
     Y_in = np.full((480, 720), 200, dtype=np.uint16)
     U_in = np.full((480, 360), 512, dtype=np.uint16)
     V_in = np.full((480, 360), 512, dtype=np.uint16)
     Y, U, V, offsets = tp_measure.pad_to_486(Y_in, U_in, V_in)
     assert Y.shape == (486, 720)
-    assert offsets == {"top": 3, "bottom": 3, "left": 0, "right": 0}
+    assert offsets == {"top": 3, "bottom": 3, "left": 0, "right": 0,
+                       "row_offset": -3}
     # Top 3 rows are grey-background; rows 3..483 are 200; bottom 3 are grey.
     assert (Y[:3, :] == tp_chart.GREY_BACKGROUND_Y10).all()
     assert (Y[3:483, :] == 200).all()
@@ -97,6 +99,136 @@ def test_extract_pad_720x480_dvd_like(tmp_dir):
     Y_padded, U_padded, V_padded, offsets = tp_measure.pad_to_486(Y, U, V)
     assert Y_padded.shape == (486, 720)
     assert offsets["top"] == 3 and offsets["bottom"] == 3
+
+
+def test_pad_to_486_places_chart_rows_on_chart_rows():
+    """Whatever lines a 480-line source dropped, chart row r lands on
+    canvas row r."""
+    import tp_fixtures
+    Yi, Ui, Vi = tp_synthesize.synthesize(720, 486)
+    for drop_top in (3, 4, 5):
+        Y, U, V, _ = tp_fixtures.simulate_capture(out_height=480,
+                                                  drop_top=drop_top)
+        Yc, Uc, Vc, offsets = tp_measure.pad_to_486(Y, U, V)
+        assert offsets["row_offset"] == -drop_top
+        assert offsets["top"] == drop_top and offsets["bottom"] == 6 - drop_top
+        lo, hi = drop_top, 480 + drop_top
+        assert np.array_equal(Yc[lo:hi], Yi[lo:hi])
+        assert np.array_equal(Vc[lo:hi], Vi[lo:hi])
+    # A 486-line capture with the picture 3 lines high.
+    Y, U, V, _ = tp_fixtures.simulate_capture(shift_y=-3)
+    Yc, _, _, offsets = tp_measure.pad_to_486(Y, U, V)
+    assert offsets["row_offset"] == -3 and offsets["top"] == 3
+    assert np.array_equal(Yc[3:486], Yi[3:486])
+    # An explicit offset is honoured without locating.
+    Yc2, _, _, offsets2 = tp_measure.pad_to_486(Y, U, V, row_offset=-3)
+    assert np.array_equal(Yc2, Yc) and offsets2 == offsets
+
+
+def test_landmark_cross_check_flags_disagreement():
+    ident = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    same = {"affine_matrix": np.array([[1.0, 0.0, 0.3], [0.0, 1.0, 0.0]])}
+    out = tp_measure._landmark_cross_check(ident, same)
+    assert out["available"] and out["agrees"] is True
+    assert abs(out["max_disagreement_px"] - 0.3) < 1e-6
+    # A fit with vertical scale 1.033 (what the old free affine produced
+    # on a capture missing its top lines) disagrees by several px.
+    wrong = {"affine_matrix": np.array([[1.0, 0.0, 0.0], [0.0, 1.033, -7.5]])}
+    out = tp_measure._landmark_cross_check(ident, wrong)
+    assert out["agrees"] is False and out["max_disagreement_px"] > 1.0
+    none = {"affine_matrix": None, "quality_reason": "only 1 landmark(s) detected"}
+    out = tp_measure._landmark_cross_check(ident, none)
+    assert out["available"] is False and out["agrees"] is None
+
+
+def _encode_prores(path, Y, U, V, n_frames=5):
+    h = Y.shape[0]
+    raw = (Y.astype("<u2").tobytes() + U.astype("<u2").tobytes()
+           + V.astype("<u2").tobytes())
+    cmd = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pix_fmt", "yuv422p10le",
+        "-s", f"720x{h}", "-r", "30000/1001",
+        "-i", "pipe:0", "-frames:v", str(n_frames),
+        "-c:v", "prores_ks", "-profile:v", "3",
+        "-pix_fmt", "yuv422p10le", "-vendor", "apl0",
+        path,
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    for _ in range(n_frames):
+        proc.stdin.write(raw)
+    proc.stdin.close()
+    proc.wait()
+    assert proc.returncode == 0
+
+
+def test_measure_shifted_capture_reports_position_and_measures_content(tmp_dir):
+    """The headline requirement: a picture that is moved and truncated is
+    reported as moved and truncated, and its content still measures
+    correctly."""
+    import tp_fixtures
+    path = os.path.join(tmp_dir, "shifted.mov")
+    Y, U, V, truth = tp_fixtures.simulate_capture(shift_y=-3, shift_x=2.0)
+    _encode_prores(path, Y, U, V)
+    data = tp_measure.measure(path, 0)
+    reg = data["_meta"]["registration"]
+    assert reg["method"] == "picture_locator"
+    assert reg["quality_flag"] == "ok", reg["quality_reason"]
+    assert reg["row_offset"] == -3
+    assert abs(reg["shift_x_px"] - 2.0) < 0.1
+    assert abs(reg["scale_x"] - 1.0) < 5e-4
+    assert reg["landmark_check"]["agrees"] is True
+    raster = data["_meta"]["raster"]
+    assert raster["lines_lost"] == {"top": 3, "bottom": 0}
+    assert raster["lines_off_raster"]["top"] == 3
+    assert raster["chart_rows_visible"] == [3, 485]
+    # Content: the grey steps and colours read as on an unshifted chart.
+    for g in data["grays"]:
+        assert abs(g["delta_y10"]) < 4.0, g
+    for t in data["tartan"]:
+        if t["id"] in ("YEL", "CYN", "GRN", "MAG"):
+            continue      # top row: partly above the raster (step 4 flags it)
+        assert max(abs(d) for d in t["delta_yuv10"]) < 6.0, t
+    assert abs(data["luma_scale"]["slope"] - 1.0) < 0.01
+
+
+def test_measure_480_line_5_1_crop(tmp_dir):
+    import tp_fixtures
+    path = os.path.join(tmp_dir, "dvd51.mov")
+    Y, U, V, _ = tp_fixtures.simulate_capture(out_height=480, drop_top=5,
+                                              scale_x=0.9962, shift_x=3.5)
+    _encode_prores(path, Y, U, V)
+    data = tp_measure.measure(path, 0)
+    reg = data["_meta"]["registration"]
+    assert reg["quality_flag"] == "ok", reg["quality_reason"]
+    assert reg["row_offset"] == -5
+    assert abs(reg["scale_x"] - 0.9962) < 5e-4
+    assert abs(reg["shift_x_px"] - 3.5) < 0.15
+    assert data["_meta"]["padding_offsets"]["top"] == 5
+    assert data["_meta"]["padding_offsets"]["bottom"] == 1
+    assert data["_meta"]["raster"]["lines_lost"] == {"top": 5, "bottom": 1}
+    assert data["_meta"]["chart_variant"] == "standard"
+    for g in data["grays"]:
+        assert abs(g["delta_y10"]) < 4.0, g
+
+
+def test_measure_dvd_variant(tmp_dir):
+    import tp_fixtures
+    path = os.path.join(tmp_dir, "dvdvar.mov")
+    dvd = tp_synthesize.synthesize(720, 486, variant="dvd")
+    Y, U, V, _ = tp_fixtures.simulate_capture(source=dvd, out_height=480,
+                                              drop_top=5, scale_x=0.9962,
+                                              shift_x=3.5)
+    _encode_prores(path, Y, U, V)
+    data = tp_measure.measure(path, 0)
+    assert data["_meta"]["chart_variant"] == "dvd"
+    assert data["_meta"]["registration"]["quality_flag"] == "ok"
+    tris = data["geometry"]["fiducials"]["triangles"]
+    assert all(tris[k] is not None for k in ("TL", "TR", "BL", "BR")), tris
+    assert data["geometry"]["quality_flag"] == "ok", data["geometry"]["quality_reason"]
+    circle = data["geometry"]["fiducials"]["circle"]
+    assert abs(circle["rx_horizontal_px"] / circle["ry_vertical_px"]
+               - 1.1 * 0.9962) < 0.004
 
 
 def test_sample_region_on_synthesized_identity():
@@ -305,8 +437,10 @@ def test_measure_end_to_end_dvd_padding(tmp_dir):
     with open(json_path) as f:
         data = json.load(f)
     assert data["_meta"]["raster_in"] == [720, 480]
-    assert data["_meta"]["padding_offsets"] == {"top": 3, "bottom": 3, "left": 0, "right": 0}
-    assert data["_meta"]["registration"]["quality_flag"] in ("ok", "warn")
+    assert data["_meta"]["padding_offsets"] == {"top": 3, "bottom": 3, "left": 0,
+                                                "right": 0, "row_offset": -3}
+    assert data["_meta"]["registration"]["quality_flag"] == "ok"
+    assert data["_meta"]["raster"]["lines_off_raster"] == {"top": 3, "bottom": 3}
 
 
 def test_measure_end_to_end_includes_geometry_block(tmp_dir):
@@ -469,9 +603,14 @@ TESTS_TMPDIR = [
     test_measure_end_to_end_includes_frequency_response,
     test_measure_end_to_end_includes_artifacts,
     test_measure_end_to_end_includes_decoder_class,
+    test_measure_shifted_capture_reports_position_and_measures_content,
+    test_measure_480_line_5_1_crop,
+    test_measure_dvd_variant,
 ]
 TESTS_NO_TMPDIR = [
-    test_pad_to_486_centers_grey,
+    test_pad_to_486_centers_when_no_chart_found,
+    test_pad_to_486_places_chart_rows_on_chart_rows,
+    test_landmark_cross_check_flags_disagreement,
     test_sample_region_on_synthesized_identity,
     test_sample_region_with_translation,
     test_pad_to_486_raises_on_oversized_height,

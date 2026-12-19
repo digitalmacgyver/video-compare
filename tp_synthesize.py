@@ -88,7 +88,8 @@ def _line_profile(n: int, center: float) -> np.ndarray:
 
 def _draw_grid(Y: np.ndarray) -> None:
     """Overlay the black grid. Vertical lines are sub-pixel sin^2 dips;
-    horizontal lines occupy the two rows either side of 54j - 0.5.
+    horizontal lines are centred on 54j - 0.5 and vertically soft (two
+    near-black rows flanked by a half-dark and a faint row each side).
     Segments inside merged cells are left out."""
     h, w = Y.shape
     dark = np.zeros((h, w), dtype=np.float64)
@@ -99,13 +100,17 @@ def _draw_grid(Y: np.ndarray) -> None:
                 continue
             y0, y1 = _px(tp_chart.grid_y(r - 1) - 0.5, tp_chart.grid_y(r) + 1.0, h)
             dark[y0:y1] = np.maximum(dark[y0:y1], prof[None, :])
+    prof_h = tp_chart.GRID_HLINE_PROFILE
     for j in range(tp_chart.GRID_ROWS + 1):
-        y0, y1 = _px(tp_chart.grid_y(j) - 0.5, tp_chart.grid_y(j) + 1.0, h)
+        yc = tp_chart.grid_y(j)
         for c in range(1, tp_chart.GRID_COLS + 1):
             if (j, c) in tp_chart.GRID_NO_HLINE:
                 continue
             x0, x1 = _px(tp_chart.grid_x(c - 1), tp_chart.grid_x(c) + 0.5, w)
-            dark[y0:y1, x0:x1] = 1.0
+            for i, depth in enumerate(prof_h):
+                for row in (int(yc - 0.5) - i, int(yc + 0.5) + i):
+                    if 0 <= row < h:
+                        dark[row, x0:x1] = np.maximum(dark[row, x0:x1], depth)
     # Outside the chart is blanking.
     x_left, _ = _px(-1.0, tp_chart.grid_x(0), w)
     dark[:, :int(np.ceil(tp_chart.grid_x(0))) - 1] = 1.0
@@ -310,13 +315,23 @@ def _draw_bursts(Y: np.ndarray) -> None:
         Y[y0:y1, x0:x1] = np.rint(sig).astype(np.uint16)
 
 
-def _draw_boundary_triangles(Y: np.ndarray) -> None:
-    """Render all 4 boundary triangles from tp_chart.BOUNDARY_TRIANGLES."""
-    for tri in tp_chart.BOUNDARY_TRIANGLES:
+def _draw_boundary_triangles(Y: np.ndarray, variant: str = "standard") -> None:
+    """Render the 4 boundary arrows of a chart variant: black on the
+    grey background (standard), or white inside a black box (dvd)."""
+    h, w = Y.shape
+    for tri in tp_chart.boundary_triangles(variant):
         bc1 = tuple(int(v) for v in tri["ideal_back_corner_1"])
         bc2 = tuple(int(v) for v in tri["ideal_back_corner_2"])
         apex = tuple(int(v) for v in tri["ideal_apex"])
-        _fill_triangle_y(Y, bc1, bc2, apex)
+        if tri["polarity"] == "light":
+            cx = tri["ideal_back_midpoint"][0]
+            half = tp_chart.DVD_ARROW_BOX_HALF_WIDTH
+            x0, x1 = _px(cx - half, cx + half, w)
+            y0, y1 = sorted((bc1[1], apex[1]))
+            Y[max(0, y0):min(h, y1 + 1), x0:x1] = tp_chart.BLACK_Y10
+            _fill_triangle_y(Y, bc1, bc2, apex, tp_chart.WHITE_Y10)
+        else:
+            _fill_triangle_y(Y, bc1, bc2, apex)
 
 
 def _draw_black_circle(Y: np.ndarray) -> None:
@@ -326,18 +341,23 @@ def _draw_black_circle(Y: np.ndarray) -> None:
     are rendered after it."""
     import cv2
     bc = tp_chart.BLACK_CIRCLE
-    ry = int(bc["expected_radius_px"])
-    rx = int(round(ry * tp_chart.NTSC_PAR_X_OVER_Y))
+    ry = float(bc["expected_radius_px"])
+    rx = ry * tp_chart.NTSC_PAR_X_OVER_Y
+    # Fixed-point coordinates (1/16 px) so the ring sits at its measured
+    # sub-pixel centre and radius.
+    shift = 4
+    k = 1 << shift
     cv2.ellipse(
         Y,
-        center=(bc["ideal_cx"], bc["ideal_cy"]),
-        axes=(rx, ry),
+        center=(int(round(bc["ideal_cx"] * k)), int(round(bc["ideal_cy"] * k))),
+        axes=(int(round(rx * k)), int(round(ry * k))),
         angle=0.0,
         startAngle=0.0,
         endAngle=360.0,
         color=int(tp_chart.BLACK_Y10),
         thickness=bc["ring_thickness_px"],
         lineType=cv2.LINE_AA,
+        shift=shift,
     )
 
 
@@ -353,8 +373,10 @@ def _draw_registration_cross(Y: np.ndarray) -> None:
     Y[cy - half_v:cy + half_v + 1, cx - half_th:cx + half_th + 1] = tp_chart.WHITE_Y10
 
 
-def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+def synthesize(width: int = 720, height: int = 486,
+               variant: str = "standard") -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Build the ideal SW2 frame as (Y, U, V) uint16 planes (yuv422p10le).
+    `variant` selects the chart variant (tp_chart.CHART_VARIANTS).
 
     The frame is the chart as a nominal capture shows it (see the
     coordinate-system note in tp_chart): features sit at their measured
@@ -365,7 +387,7 @@ def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndar
     Y, U, V = _make_grey_planes(width, height)
     _draw_grid(Y)
     _draw_black_circle(Y)
-    _draw_boundary_triangles(Y)
+    _draw_boundary_triangles(Y, variant)
     _draw_tartan(Y, U, V)
     _draw_gray_strip(Y, U, V)
     _draw_interlace_box(Y)

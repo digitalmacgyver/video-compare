@@ -133,8 +133,23 @@ def _detect_boundary_triangle(Y, fid):
     if band.size == 0:
         return None
 
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
-    darkness = np.maximum(0.0, threshold - band)
+    # "Ink" is what the arrow is drawn in: black on the grey background
+    # (standard chart) or white inside a black box (DVD variant).
+    # Thresholds are relative to the frame's own grey and black, so a
+    # capture with a level error (setup retained, low gain) is treated
+    # like any other. Without levels, the nominal ones are used.
+    grey, black = fid.get("levels", (float(tp_chart.GREY_BACKGROUND_Y10),
+                                     float(tp_chart.BLACK_Y10)))
+    threshold = black + 0.2 * (grey - black)
+    if fid.get("polarity", "dark") == "light":
+        light_threshold = grey + 0.5 * (grey - black)
+
+        def _ink(a):
+            return np.maximum(0.0, a - light_threshold)
+    else:
+        def _ink(a):
+            return np.maximum(0.0, threshold - a)
+    darkness = _ink(band)
     dark_row_counts = np.array(
         [int((darkness[r, :] > 0).sum()) for r in range(darkness.shape[0])]
     )
@@ -184,7 +199,7 @@ def _detect_boundary_triangle(Y, fid):
     ai_x_clamped = max(0, min(w - 1, int(round(apex_inferred[0]))))
     ai_y_clamped = max(0, min(h - 1, int(round(apex_inferred[1]))))
     apex_region_y = float(Y[ai_y_clamped, ai_x_clamped])
-    _CLIP_DETECT_THRESHOLD = tp_chart.BLACK_Y10 / 2.0  # Y much < 32 => clipped
+    _CLIP_DETECT_THRESHOLD = black / 2.0  # far below black => clipped
     if apex_region_y < _CLIP_DETECT_THRESHOLD:
         return {
             "back_corner_1": bc1,
@@ -201,7 +216,7 @@ def _detect_boundary_triangle(Y, fid):
     ay_lo = max(0, int(ai_y) - apex_margin)
     ay_hi = min(h, int(ai_y) + apex_margin + 1)
     apex_win = Y[ay_lo:ay_hi, x0:x1].astype(np.float32)
-    apex_dark_mask = apex_win < threshold
+    apex_dark_mask = _ink(apex_win) > 0
     apex_ys, apex_xs = np.where(apex_dark_mask)
 
     chart_spec_dist = abs(offset[1])
@@ -353,139 +368,140 @@ def _detect_registration_cross(Y, fid):
     }
 
 
-def _detect_black_circle(Y, fid):
-    """Detect the chart's boundary ring as an ellipse.
+def _fit_axis_aligned_ellipse(xs, ys):
+    """Least-squares axis-aligned ellipse through points. Returns
+    (cx, cy, a, b) with a the horizontal and b the vertical semi-axis,
+    or None when the points do not describe an ellipse."""
+    # Centre the data first so the normal equations are well conditioned.
+    mx, my = float(xs.mean()), float(ys.mean())
+    x = xs - mx
+    y = ys - my
+    A = np.stack([x * x, y * y, x, y], axis=1)
+    coef, *_ = np.linalg.lstsq(A, np.ones(len(x)), rcond=None)
+    p, q, c, d = (float(v) for v in coef)
+    if p <= 0 or q <= 0:
+        return None
+    cx = -c / (2.0 * p)
+    cy = -d / (2.0 * q)
+    k = 1.0 + c * c / (4.0 * p) + d * d / (4.0 * q)
+    if k <= 0:
+        return None
+    return cx + mx, cy + my, float(np.sqrt(k / p)), float(np.sqrt(k / q))
 
-    Uses an elliptical annulus sized to the NTSC PAR (rx = ry * 11/10) so
-    the detector can capture the entire visible ring on real captures
-    (where the chart's logically-round ring appears elliptical due to
-    non-square raster pixels). The band is widened enough to also accept
-    a perfectly-round ring (the synthesized fixture is round), so the
-    same detector works for both synth and real captures."""
+
+def _detect_black_circle(Y, fid):
+    """Measure the chart's boundary ring as an ellipse.
+
+    The ring is logically round and therefore an ellipse in the raster
+    (horizontal semi-axis = vertical x 11/10). Its position is known from
+    the placement, so it is found by searching along rays: for each
+    direction from the centre, the luma profile across the expected ring
+    position is searched for an isolated dark dip, whose sub-pixel centre
+    is one point on the ring. Directions where the ring meets the chart's
+    top and bottom border, is covered by another feature, or is crossed
+    by a grid line give no clean dip and are skipped. An axis-aligned
+    ellipse is then fitted with outlier rejection.
+
+    Returns None when too little of the ring is found. In the result,
+    rx_horizontal_px and ry_vertical_px are the fitted semi-axes; rx / ry
+    keep their historical meaning (minor / major semi-axis)."""
     import cv2
     h, w = Y.shape
-    cx_ideal = fid["ideal_cx"]
-    cy_ideal = fid["ideal_cy"]
-    r_y_ideal = fid["expected_radius_px"]
-    r_x_ideal = r_y_ideal * tp_chart.NTSC_PAR_X_OVER_Y
-    band = fid["search_band_px"]
-    yy, xx = np.mgrid[0:h, 0:w]
-    # Normalized distance from the ideal ellipse (1.0 = exactly on it).
-    norm_dist = np.sqrt(
-        ((xx - cx_ideal) / r_x_ideal) ** 2 +
-        ((yy - cy_ideal) / r_y_ideal) ** 2
-    )
-    # Annulus half-width in normalized units. We widen beyond the spec
-    # `search_band_px` so the annulus also encloses a perfectly-round ring
-    # (synthesized fixture, radius 243): its x-extrema sit at norm_dist =
-    # 243/267 ~ 0.910, so we need at least 0.09 of headroom below 1.0.
-    band_norm = max(
-        band / r_y_ideal,
-        1.0 - 1.0 / tp_chart.NTSC_PAR_X_OVER_Y,
-    ) + 0.02
-    annulus = (norm_dist >= 1.0 - band_norm) & (norm_dist <= 1.0 + band_norm)
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
-    dark = (Y < threshold) & annulus
-    # Remove grid-line pixels that cross the annulus. Grid lines are long
-    # vertical/horizontal runs of dark pixels; the ring is a ~3-px-thick
-    # curved band. Morphological erosion with a long thin kernel survives
-    # only the long lines, which we then subtract from the dark mask.
-    long_kernel_v = np.ones((21, 1), np.uint8)
-    long_kernel_h = np.ones((1, 21), np.uint8)
-    dark_u8 = dark.astype(np.uint8)
-    grid_pixels = (cv2.erode(dark_u8, long_kernel_v) |
-                   cv2.erode(dark_u8, long_kernel_h)).astype(bool)
-    dark = dark & ~grid_pixels
-    dark_count = int(dark.sum())
-    if dark_count < 100:
-        return None
-    ys, xs = np.where(dark)
-    if len(xs) < 5:
-        return None
-    # Midline selection is a 2-pass process so the detector handles both
-    # round (synthesized) and PAR-elliptical (real-capture) rings cleanly:
-    #
-    # Pass 1 -- darkness-weighted centroid in each angular bin. Centroid
-    # respects the actual ring shape (round vs elliptical), but can be
-    # pulled off-ring by non-ring dark features (grid lines crossing the
-    # annulus, banner text). The fit is "directionally correct" but noisy.
-    #
-    # Pass 2 -- in each bin pick the dark pixel closest to the pass-1
-    # fitted ellipse. This rejects non-ring features (their pixels sit far
-    # from the pass-1 ring estimate), and because pass 1 was directionally
-    # correct, the pass-2 fit converges on the true ring.
-    angles = np.arctan2(ys - cy_ideal, xs - cx_ideal)
-    actual_r = np.sqrt((xs - cx_ideal) ** 2 + (ys - cy_ideal) ** 2)
-    darkness = (threshold - Y[ys, xs].astype(np.float32)).clip(min=0)
-    n_bins = 360
-    bin_idx = ((angles + np.pi) / (2.0 * np.pi) * n_bins).astype(int) % n_bins
+    cx0 = float(fid["ideal_cx"])
+    cy0 = float(fid["ideal_cy"])
+    ry0 = float(fid["expected_radius_px"])
+    rx0 = ry0 * tp_chart.NTSC_PAR_X_OVER_Y
+    band = float(fid["search_band_px"])
 
-    # Pass 1: darkness-weighted centroid per bin.
-    midline_xs, midline_ys = [], []
-    for b in range(n_bins):
-        mask = bin_idx == b
-        if not mask.any():
-            continue
-        w_b = darkness[mask]
-        w_sum = float(w_b.sum())
-        if w_sum <= 0:
-            continue
-        midline_xs.append(float((xs[mask] * w_b).sum() / w_sum))
-        midline_ys.append(float((ys[mask] * w_b).sum() / w_sum))
-    if len(midline_xs) < 5:
+    yf = Y.astype(np.float32)
+    grey = float(np.median(yf))
+    black = float(np.percentile(yf, 1.0))
+    if grey - black < 60:
         return None
-    pts1 = np.column_stack([midline_xs, midline_ys]).astype(np.float32)
-    (cx1, cy1), (a1, b1), rot1 = cv2.fitEllipse(pts1)
-    rx1 = min(a1, b1) / 2.0
-    ry1 = max(a1, b1) / 2.0
+    dark = np.clip((grey - yf) / (grey - black), 0.0, 1.0)
 
-    # Pass 2: closest-to-fit per bin.
-    cos_t = np.cos(angles - np.deg2rad(rot1))
-    sin_t = np.sin(angles - np.deg2rad(rot1))
-    target_r = (rx1 * ry1) / np.sqrt(
-        (ry1 * cos_t) ** 2 + (rx1 * sin_t) ** 2 + 1e-9
-    )
-    dev = np.abs(actual_r - target_r)
-    midline_xs, midline_ys = [], []
-    for b in range(n_bins):
-        mask = bin_idx == b
-        if not mask.any():
+    n_angles = 720
+    theta = (np.arange(n_angles) + 0.5) * (2.0 * np.pi / n_angles)
+    # Within about 13 degrees of vertical the ring runs into the chart's
+    # top and bottom border lines.
+    theta = theta[np.abs(np.sin(theta)) < 0.97]
+    ex = rx0 * np.cos(theta)
+    ey = ry0 * np.sin(theta)
+    r0 = np.hypot(ex, ey)
+    step = 0.5
+    t = np.arange(-band, band + step / 2, step, dtype=np.float64)
+    scale = 1.0 + t[None, :] / r0[:, None]
+    map_x = (cx0 + ex[:, None] * scale).astype(np.float32)
+    map_y = (cy0 + ey[:, None] * scale).astype(np.float32)
+    prof = cv2.remap(dark, map_x, map_y, cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=1.0)
+
+    max_run = int(round(7.0 / step))      # ring is about 3 px thick
+    pts_x, pts_y = [], []
+    n_t = prof.shape[1]
+    for i in range(prof.shape[0]):
+        row = prof[i]
+        p = int(np.argmax(row))
+        if row[p] < 0.5:
             continue
-        best = int(np.argmin(dev[mask]))
-        midline_xs.append(float(xs[mask][best]))
-        midline_ys.append(float(ys[mask][best]))
-    if len(midline_xs) < 5:
+        lo = p
+        while lo > 0 and row[lo - 1] > 0.25:
+            lo -= 1
+        hi = p
+        while hi < n_t - 1 and row[hi + 1] > 0.25:
+            hi += 1
+        if lo == 0 or hi == n_t - 1 or hi - lo + 1 > max_run:
+            continue
+        # Anything else dark in the search band means the dip is not the
+        # ring alone (a grid line or text alongside it).
+        if row[:lo].max() > 0.5 or row[hi + 1:].max() > 0.5:
+            continue
+        wts = row[lo:hi + 1].astype(np.float64)
+        tc = float((wts * t[lo:hi + 1]).sum() / wts.sum())
+        sc = 1.0 + tc / r0[i]
+        pts_x.append(cx0 + ex[i] * sc)
+        pts_y.append(cy0 + ey[i] * sc)
+    if len(pts_x) < 60:
         return None
-    mxs = np.array(midline_xs, dtype=np.float32)
-    mys = np.array(midline_ys, dtype=np.float32)
-    pts_mid = np.column_stack([mxs, mys]).astype(np.float32)
-    (cx, cy), (axis_a, axis_b), rot_deg = cv2.fitEllipse(pts_mid)
-    rx = min(axis_a, axis_b) / 2.0
-    ry = max(axis_a, axis_b) / 2.0
-    # fit_rms: radial residual on the midline point cloud.
-    theta = np.arctan2(mys - cy, mxs - cx)
-    rot_rad = np.deg2rad(rot_deg)
-    cos_t = np.cos(theta - rot_rad)
-    sin_t = np.sin(theta - rot_rad)
-    expected_r = (rx * ry) / np.sqrt((ry * cos_t) ** 2 + (rx * sin_t) ** 2 + 1e-9)
-    actual_r_mid = np.sqrt((mxs - cx) ** 2 + (mys - cy) ** 2)
-    fit_rms = float(np.sqrt(((actual_r_mid - expected_r) ** 2).mean()))
+    xs = np.asarray(pts_x)
+    ys = np.asarray(pts_y)
+
+    keep = np.ones(len(xs), dtype=bool)
+    fit = None
+    res = None
+    for _ in range(5):
+        fit = _fit_axis_aligned_ellipse(xs[keep], ys[keep])
+        if fit is None:
+            return None
+        cx, cy, a, b = fit
+        rho = np.hypot((xs - cx) / a, (ys - cy) / b)
+        res = (rho - 1.0) * np.hypot(xs - cx, ys - cy) / np.maximum(rho, 1e-9)
+        sigma = 1.4826 * float(np.median(np.abs(res[keep] - np.median(res[keep]))))
+        new_keep = np.abs(res) <= max(1.0, 3.0 * sigma)
+        if new_keep.sum() < 60:
+            return None
+        if (new_keep == keep).all():
+            break
+        keep = new_keep
+    cx, cy, a, b = fit
+    fit_rms = float(np.sqrt((res[keep] ** 2).mean()))
     if fit_rms > 5.0:
         return None
-    confidence = max(0.0, 1.0 - fit_rms / 10.0)
-    # Direction-preserving axes from the midline point bounding box.
-    # Correct for axis-aligned ellipses with small tilt (real captures).
-    rx_horizontal_px = float((mxs.max() - mxs.min()) / 2.0)
-    ry_vertical_px = float((mys.max() - mys.min()) / 2.0)
+    # Tilt of the ellipse, from an unconstrained fit to the same points.
+    pts = np.column_stack([xs[keep], ys[keep]]).astype(np.float32)
+    (_, _), (axis_a, axis_b), rot_deg = cv2.fitEllipse(pts)
+    coverage = float(keep.sum()) / float(len(theta))
+    confidence = max(0.0, 1.0 - fit_rms / 10.0) * min(1.0, coverage / 0.5)
     return {
         "cx": float(cx),
         "cy": float(cy),
-        "rx": float(rx),
-        "ry": float(ry),
-        "rx_horizontal_px": rx_horizontal_px,
-        "ry_vertical_px": ry_vertical_px,
+        "rx": float(min(a, b)),
+        "ry": float(max(a, b)),
+        "rx_horizontal_px": float(a),
+        "ry_vertical_px": float(b),
         "rotation_deg": float(rot_deg),
         "fit_rms": fit_rms,
+        "points_used": int(keep.sum()),
         "confidence": confidence,
     }
 
@@ -651,21 +667,29 @@ def _apply_affine_pt(M, x, y):
             float(M[1, 0] * x + M[1, 1] * y + M[1, 2]))
 
 
-def detect_geometry(Y, M_initial):
+def detect_geometry(Y, M_initial, variant="standard"):
     """Run all Stage 2 detectors against captured frame Y and compute
     derived geometry.
 
     M_initial: 2x3 affine mapping ideal -> capture coords. Used to project
                each fiducial's ideal search-window center into capture
                coords for the detector's search.
+    variant:   chart variant (tp_chart.CHART_VARIANTS); selects the
+               boundary-arrow catalog.
     """
     h, w = Y.shape
     fiducials = {"triangles": {}, "cross": None, "circle": None}
+    yf = Y.astype(np.float32)
+    grey = float(np.median(yf))
+    black = float(np.percentile(yf, 1.0))
+    if grey - black < 60:      # not a chart; fall back to nominal levels
+        grey, black = float(tp_chart.GREY_BACKGROUND_Y10), float(tp_chart.BLACK_Y10)
+    levels = (grey, black)
 
     # Triangles -- shift ideal_back_midpoint and ideal_apex through M_initial
     # so the detector searches the right capture-coord region. Keep the chart-
     # spec offsets (apex - back_midpoint) for use in apex_inferred.
-    for tri in tp_chart.BOUNDARY_TRIANGLES:
+    for tri in tp_chart.boundary_triangles(variant):
         bm = tri["ideal_back_midpoint"]
         ap = tri["ideal_apex"]
         bm_proj = _apply_affine_pt(M_initial, bm[0], bm[1])
@@ -674,6 +698,7 @@ def detect_geometry(Y, M_initial):
             tri,
             ideal_back_midpoint=(int(round(bm_proj[0])), int(round(bm_proj[1]))),
             ideal_apex=(float(ap_proj[0]), float(ap_proj[1])),
+            levels=levels,
         )
         result = _detect_boundary_triangle(Y, tri_capture)
         fiducials["triangles"][tri["id"]] = result
@@ -913,11 +938,17 @@ def _build_summary(fiducials):
     return summary
 
 
-def register_with_geometry(Y):
+def register_with_geometry(Y, M_placement=None, variant="standard"):
     """Sequential-with-feedback registration.
 
     Grid-landmark detection runs once; its results feed both the initial fit
     and the final fit (which appends triangle back-corners and the cross).
+
+    M_placement: when given (the picture locator's chart -> canvas
+    transform), the fiducials are searched for where that transform puts
+    them rather than where the landmark fit does. The landmark fits are
+    still returned, as a cross-check.
+    variant: chart variant, passed to detect_geometry.
 
     Returns:
         {
@@ -930,18 +961,19 @@ def register_with_geometry(Y):
     detected, ideal, detected_lm_ids = _detect_grid_landmarks(Y)
     initial = _fit_register_result(detected, ideal, detected_lm_ids,
                                    len(tp_chart.GRID_LANDMARKS))
-    if initial["affine_matrix"] is None:
+    if initial["affine_matrix"] is None and M_placement is None:
         return {"initial": initial, "geometry": None, "final": initial,
                 "anchors_added": []}
-    M_initial = initial["affine_matrix"]
-    geometry = detect_geometry(Y, M_initial)
+    M_initial = (np.asarray(M_placement, dtype=np.float64)
+                 if M_placement is not None else initial["affine_matrix"])
+    geometry = detect_geometry(Y, M_initial, variant)
 
     detected_pts = list(detected)
     ideal_pts = list(ideal)
     anchors_added = []
 
     tris = geometry["fiducials"]["triangles"]
-    for tri in tp_chart.BOUNDARY_TRIANGLES:
+    for tri in tp_chart.boundary_triangles(variant):
         t = tris.get(tri["id"])
         if t is None:
             continue

@@ -3411,7 +3411,13 @@ def render_registration_summary(captures: List[Dict[str, Any]]) -> str:
         m = c["_meta"]
         reg = m["registration"]
         affine = reg["affine"]
-        if affine is not None:
+        if reg.get("method") == "picture_locator":
+            transform = (
+                f"rows {reg['row_offset']:+d} "
+                f"x {reg['shift_x_px']:+.2f} px "
+                f"scale {reg['scale_x']:.4f}"
+            )
+        elif affine is not None:
             tx = affine[0][2]
             ty = affine[1][2]
             sx = affine[0][0]
@@ -3424,7 +3430,8 @@ def render_registration_summary(captures: List[Dict[str, Any]]) -> str:
         else:
             transform = "<i>registration failed</i>"
         flag = reg.get("quality_flag", "?")
-        flag_class = {"ok": "ok", "warn": "warn", "failed": "bad"}.get(flag, "")
+        flag_class = {"ok": "ok", "warn": "warn", "degraded": "warn",
+                      "failed": "bad"}.get(flag, "")
         residuals = reg["residuals_px"]
         warn_prog = " (progressive!)" if m.get("progressive_warning") else ""
         rows.append(

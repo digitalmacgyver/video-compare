@@ -254,9 +254,12 @@ def test_synth_grid_lines_at_subpixel_positions():
     dip = 502.0 - Y[300, 112:130].astype(float)
     centroid = float((dip * xs).sum() / dip.sum())
     assert abs(centroid - tp_chart.grid_x(2)) < 0.1, centroid
-    # Horizontal line 1 occupies rows 53 and 54 only.
-    col = Y[50:58, 150]
-    assert list(col < 100) == [False, False, False, True, True, False, False, False]
+    # Horizontal line 1 is centred on 53.5 and vertically soft: rows 53
+    # and 54 near black, 52 and 55 half dark, 51 and 56 faint.
+    col = Y[50:58, 150].astype(float)
+    dark = (502.0 - col) / 438.0
+    want = [0.0, 0.08, 0.51, 0.93, 0.93, 0.51, 0.08, 0.0]
+    assert np.abs(dark - np.array(want)).max() < 0.01, dark
     # No vertical line 5 inside the merged zone-plate area.
     assert abs(float(Y[243, 290:310].mean()) - 502) < 1
 

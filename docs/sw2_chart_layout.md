@@ -324,14 +324,20 @@ pixel-centre positions in a nominal 720x486 capture.
 | Quantity | Value |
 |---|---|
 | Vertical grid lines | x = 2.37 + 59.47 k, k = 0..12 (61.84, 121.31, 180.78 ... 656.54, 716.01) |
-| Horizontal grid lines | y = 54 j - 0.5, j = 0..9; each line is the two rows 54j-1 and 54j |
+| Horizontal grid lines | y = 54 j - 0.5, j = 0..9; each line is the two rows 54j-1 and 54j, with a half-dark row (51% of the way to black) and a faint one (8%) on each side |
 | Chart width | 713.64 px = 52.86 us; chart height 486 lines |
 | Blanking in the reference captures | 2 px left, 3 px right, 1 line top and bottom |
 | TV lines per MHz | 79.3 (2 x 52.86 us x 3/4) |
 
 - The digitally stored chart ("525 D1", the DVD version) has a pitch of
-  59.21 px. The analogue rendering is 0.44% wider, so every frequency on an
-  analogue capture reads 0.44% lower than on the digital one.
+  59.24 px. The analogue rendering is 0.38% wider, so every frequency on an
+  analogue capture reads 0.38% lower than on the digital one.
+- The DVD version also draws its four boundary arrows differently: white,
+  inside black boxes about 21.6 px wide, with the base on rows 14 and 471.
+  They still point at chart rows 0 and 485, so its 480-line raster (chart
+  rows 5..484) cuts the tips off. `tp_chart.BOUNDARY_TRIANGLES_DVD` and
+  the `variant="dvd"` option of `tp_synthesize.synthesize` describe it;
+  `tp_locate` detects which variant a capture shows.
 - Merged cells have no interior grid lines: (1,1)-(1,3), (1,10)-(1,12),
   (2,6)-(2,7), the central area (3,4)-(7,9), the banner (8,4)-(8,9),
   (9,1)-(9,3), (9,6)-(9,7), (9,10)-(9,12), and the three pulse cells
@@ -347,7 +353,7 @@ pixel-centre positions in a nominal 720x486 capture.
 | Interlace box (1,3) | x 130.8..170.2, y 23.3..48.6 | black, thin oblique white line |
 | Registration cross (1,10) | box x 547.2..587.6, y 23.5..48.5; centre (567.7, 36.0) | horizontal arm 21 px, vertical arm 17 lines, 3 px thick |
 | Boundary arrows | on grid lines 3 and 9 (x 180.8, 537.6); base 18 px wide at rows 16 and 469 | narrow 1 px per line; tips cut by the picture edge |
-| Big circle | centre (359.2, 243.2); semi-axes 266.1 px by 241.9 lines | 10:11 pixel aspect ratio |
+| Big circle | centre (359.19, 242.5); semi-axes 266.1 px by 241.6 lines | 10:11 pixel aspect ratio; fitted to 0.2 px rms on all seven sources; meets the border lines at top and bottom |
 | Row-2 bursts | rows 58..103 | see frequencies below |
 | Vertical bursts (4..6,1) | x 7..58; rows 165..212, 219..266, 273..319 | tilted 5.15 degrees |
 | PLUGE (4..6,3) | x 132.0..170.1; rows 170.6..206.4, 224.6..260.4, 278.6..314.4 | bars at x 137.4..141.0 and 160.7..164.4; inner patch x 141.0..160.7, 14 lines tall |
@@ -365,12 +371,12 @@ In MHz as present in an analogue capture (13.5 MHz sampling).
 
 | Label | Measured | Explanation |
 |---|---|---|
-| 3.58 | 3.564 | 3.580 on the digital chart, less 0.44% |
+| 3.58 | 3.564 | 3.580 on the digital chart, less 0.38% |
 | 300 (vertical stripes, cell 2,4) | 3.783 | 300 TVL |
 | 400 (vertical stripes, cell 2,9) | 5.045 | 400 TVL |
 | 300 diagonal | 2.675 horizontal, 0.2183 cycles/line | 300 TVL along the normal, at 45 degrees on the displayed picture |
 | 400 diagonal | 3.567 horizontal, 0.2910 cycles/line | 400 TVL; the horizontal component sits on the colour subcarrier |
-| 4.43 | 4.358 | the NTSC chart is the PAL chart stretched to the longer line (x 702/711), then less 0.44% |
+| 4.43 | 4.358 | the NTSC chart is the PAL chart stretched to the longer line (x 702/711), then less 0.38% |
 | 4.28 | 4.213 | as above |
 | Wedge | 1.49 at row 135, rising 0.0183 MHz per row to 5.44 at row 351 | 1.5 to 5.5 MHz on the digital chart; 3, 4 and 5 MHz fall at rows 217.6, 272.3, 326.9, just below the grid lines that serve as their tick marks |
 | TVL 100 / 200 / 300 | 0.1024, 0.2047, 0.3071 cycles/line vertical | N / 972 along the normal, tilted 5.15 degrees |

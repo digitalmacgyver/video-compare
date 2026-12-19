@@ -15,8 +15,8 @@ with the identity transform, and a real capture differs only by the small
 shift / horizontal scale that the picture locator reports.
 
 Frequencies are in MHz as present in such a capture (13.5 MHz sampling).
-The chart as stored digitally ("525 D1", e.g. the DVD version) is 0.44%
-narrower than its analogue rendering, so its frequencies read 0.44%
+The chart as stored digitally ("525 D1", e.g. the DVD version) is 0.38%
+narrower than its analogue rendering, so its frequencies read 0.38%
 higher: that factor is the locator's horizontal scale, not a chart error.
 
 References:
@@ -93,6 +93,9 @@ GRID_PITCH_X = 59.47
 GRID_Y0 = -0.5
 GRID_PITCH_Y = 54.0
 GRID_LINE_FWHM_PX = 2.3      # 168 ns line at 13.5 MHz
+# Horizontal grid lines are vertically soft: darkness (0 = grey, 1 =
+# black) of the rows at 0.5, 1.5 and 2.5 lines from the line centre.
+GRID_HLINE_PROFILE = (0.93, 0.51, 0.08)
 
 CHART_WIDTH_PX = GRID_COLS * GRID_PITCH_X          # 713.64 px = 52.86 us
 CHART_HEIGHT_LINES = GRID_ROWS * GRID_PITCH_Y      # 486
@@ -101,8 +104,8 @@ CHART_HEIGHT_LINES = GRID_ROWS * GRID_PITCH_Y      # 486
 # (the chart's 300 and 400 TVL bursts measure 3.783 and 5.042 MHz).
 TVL_PER_MHZ = 1.5 * CHART_WIDTH_PX / NTSC_SAMPLE_RATE_MHZ
 # Horizontal size of an analogue capture relative to the stored digital
-# chart (grid pitch 59.47 px against 59.21 px).
-ANALOG_OVER_DIGITAL_H_SCALE = 59.47 / 59.21
+# chart (grid pitch 59.47 px against 59.24 px).
+ANALOG_OVER_DIGITAL_H_SCALE = 59.47 / 59.245
 
 
 def grid_x(k: float) -> float:
@@ -329,26 +332,32 @@ _HEIGHT    = 16    # apex distance from back_midpoint
 _BACK_INSET = 16   # back edge sits 16 lines inside the chart from the edge
 
 
-def _make_triangle(rid, orientation, x_center, edge):
+def _make_triangle(rid, orientation, x_center, edge, polarity="dark",
+                   back_inset=None, base_half=None):
     """Build a triangle entry. `edge` is the chart edge it marks
-    ('top' or 'bottom'); the back edge sits `_BACK_INSET` px inside
-    that edge; the apex sits at the edge."""
+    ('top' or 'bottom'); the back edge sits `back_inset` lines inside
+    that edge; the apex sits at the edge. `polarity` is 'dark' (black
+    arrow on the grey background) or 'light' (white arrow in a black
+    box, as on the DVD variant)."""
+    back_inset = _BACK_INSET if back_inset is None else back_inset
+    base_half = _BASE_HALF if base_half is None else base_half
     if edge == "top":
-        back_y = _BACK_INSET
-        apex_y = back_y - _HEIGHT
+        back_y = back_inset
+        apex_y = 0
     elif edge == "bottom":
-        back_y = 485 - _BACK_INSET
-        apex_y = back_y + _HEIGHT
+        back_y = 485 - back_inset
+        apex_y = 485
     else:
         raise ValueError(edge)
-    bc1 = (x_center - _BASE_HALF, back_y)
-    bc2 = (x_center + _BASE_HALF, back_y)
+    bc1 = (x_center - base_half, back_y)
+    bc2 = (x_center + base_half, back_y)
     bm  = (x_center, back_y)
     apex = (x_center, apex_y)
     return {
         "id": rid,
         "kind": "boundary_triangle",
         "orientation": orientation,
+        "polarity": polarity,
         "ideal_back_corner_1": bc1,
         "ideal_back_corner_2": bc2,
         "ideal_back_midpoint": bm,
@@ -365,6 +374,46 @@ BOUNDARY_TRIANGLES = [
     _make_triangle("BL", "apex_down", _TRI_X_LEFT,  "bottom"),
     _make_triangle("BR", "apex_down", _TRI_X_RIGHT, "bottom"),
 ]
+
+
+# =====================================================================
+# CHART VARIANTS
+# =====================================================================
+#
+# "standard": the chart as the TPG generates it (all analogue captures).
+# "dvd":      the digitally stored "525 D1" chart. Its content is the
+#             same except that the boundary arrows are white, each inside
+#             a black box about 21.6 px wide; they still point at chart
+#             rows 0 and 485, so a 480-line raster cuts their tips off.
+#             (It is also 0.38% narrower; that is the locator's
+#             horizontal scale, not a catalog difference.)
+
+CHART_VARIANTS = ("standard", "dvd")
+
+DVD_ARROW_BOX_HALF_WIDTH = 10.8     # px either side of the arrow centre
+DVD_ARROW_BACK_INSET_TOP = 14       # arrow base on row 14 (box to row 15)
+DVD_ARROW_BACK_INSET_BOTTOM = 14    # arrow base on row 471
+DVD_ARROW_BASE_HALF = 8
+
+BOUNDARY_TRIANGLES_DVD = [
+    _make_triangle("TL", "apex_up",   _TRI_X_LEFT,  "top", "light",
+                   DVD_ARROW_BACK_INSET_TOP, DVD_ARROW_BASE_HALF),
+    _make_triangle("TR", "apex_up",   _TRI_X_RIGHT, "top", "light",
+                   DVD_ARROW_BACK_INSET_TOP, DVD_ARROW_BASE_HALF),
+    _make_triangle("BL", "apex_down", _TRI_X_LEFT,  "bottom", "light",
+                   DVD_ARROW_BACK_INSET_BOTTOM, DVD_ARROW_BASE_HALF),
+    _make_triangle("BR", "apex_down", _TRI_X_RIGHT, "bottom", "light",
+                   DVD_ARROW_BACK_INSET_BOTTOM, DVD_ARROW_BASE_HALF),
+]
+
+
+def boundary_triangles(variant: str = "standard"):
+    """The boundary-arrow catalog for a chart variant."""
+    if variant == "dvd":
+        return BOUNDARY_TRIANGLES_DVD
+    if variant == "standard":
+        return BOUNDARY_TRIANGLES
+    raise ValueError(f"unknown chart variant: {variant}")
 
 
 # =====================================================================
@@ -394,7 +443,8 @@ REGISTRATION_CROSS = {
 #
 # Black ring centred on the picture, drawn with the NTSC 10:11 pixel
 # aspect ratio: in raster coords it is an ellipse with vertical semi-axis
-# 242 lines and horizontal semi-axis 266 px.
+# 241.6 lines and horizontal semi-axis 266.1 px. At the top and bottom it
+# runs into the chart's border lines.
 
 # NTSC pixel aspect ratio: the 720x486 raster is displayed at 4:3, so a
 # logically round shape appears with horizontal semi-axis = vertical
@@ -404,9 +454,9 @@ NTSC_PAR_X_OVER_Y = 11.0 / 10.0
 BLACK_CIRCLE = {
     "id": "BC",
     "kind": "black_circle",
-    "ideal_cx": 359,
-    "ideal_cy": 243,
-    "expected_radius_px": 242,
+    "ideal_cx": 359.19,              # grid_x(6): the chart's centre line
+    "ideal_cy": 242.5,               # midway between rows 242 and 243
+    "expected_radius_px": 241.6,     # vertical semi-axis, lines
     "ring_thickness_px": 3,
     "search_band_px": 15,
 }
@@ -483,7 +533,7 @@ _BURST_RAW = [
 
 # Continuous frequency wedge in column 10: a fan of 5 cycles, white
 # stripe at its centre, whose frequency rises linearly down the picture
-# from 1.5 MHz to 5.5 MHz (S&W description; 1.49 to 5.46 as captured).
+# from 1.5 MHz to 5.5 MHz (S&W description; 0.38% lower as captured).
 # It occupies rows 135..351 and crosses the grid lines at rows 161.5,
 # 215.5, 269.5 and 323.5, which the chart uses as tick marks for the
 # numerals 3, 4 and 5 printed just above them.

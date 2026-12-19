@@ -59,7 +59,7 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
         data = json.load(f)
 
     Y, U, V, _ = tp_measure.extract_frame(capture_path, frame_index=frame_index)
-    Y_p, U_p, V_p, _ = tp_measure.pad_to_486(Y, U, V)
+    Y_p, U_p, V_p = tp_measure.canvas_for(Y, U, V, data)
     bgr = tp_synthesize._yuv422p10_to_bgr8(Y_p, U_p, V_p).copy()
 
     reg = data["_meta"]["registration"]

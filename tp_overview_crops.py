@@ -84,7 +84,7 @@ def build(capture_path: str, json_path: str,
 
     Y_raw, U_raw, V_raw, _ = tp_measure.extract_frame(capture_path,
                                                      frame_index)
-    Y, U, V, _padding = tp_measure.pad_to_486(Y_raw, U_raw, V_raw)
+    Y, U, V = tp_measure.canvas_for(Y_raw, U_raw, V_raw, data)
     bgr = tp_synthesize._yuv422p10_to_bgr8(Y, U, V)
 
     out: Dict[str, np.ndarray] = {}

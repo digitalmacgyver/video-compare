@@ -247,9 +247,75 @@ def test_detect_black_circle_identity():
     # (vertical) axis; ry should approximate the larger (horizontal) axis.
     truth_ry = gt["circle"]["radius"]
     truth_rx = truth_ry * tp_chart.NTSC_PAR_X_OVER_Y
-    assert abs(result["rx"] - truth_ry) < 4.0, f"rx={result['rx']:.1f} truth={truth_ry}"
-    assert abs(result["ry"] - truth_rx) < 4.0, f"ry={result['ry']:.1f} truth={truth_rx:.1f}"
-    assert result["fit_rms"] < 2.5
+    assert abs(result["rx"] - truth_ry) < 0.5, f"rx={result['rx']:.1f} truth={truth_ry}"
+    assert abs(result["ry"] - truth_rx) < 0.5, f"ry={result['ry']:.1f} truth={truth_rx:.1f}"
+    assert abs(result["rx_horizontal_px"] - truth_rx) < 0.5
+    assert abs(result["ry_vertical_px"] - truth_ry) < 0.5
+    assert result["fit_rms"] < 0.5
+    assert abs(result["rotation_deg"] - 90.0) < 0.5
+
+
+def test_fiducials_found_on_displaced_capture_with_level_errors():
+    """With the placement known, the arrows, cross and ring are found
+    wherever the picture sits and whatever its levels are."""
+    Y, _, _, _ = tp_fixtures.simulate_capture(
+        shift_x=-0.46, blank_left=11, blank_bottom=6,
+        setup_retained=True, clip_high=940, luma_gain=1.05)
+    M = np.array([[1.0, 0.0, -0.46], [0.0, 1.0, 0.0]])
+    geom = tp_register.detect_geometry(Y, M)
+    tris = geom["fiducials"]["triangles"]
+    assert all(tris[k] is not None for k in ("TL", "TR", "BL", "BR")), tris
+    for tid, x_ideal in (("TL", 181), ("TR", 538), ("BL", 181), ("BR", 538)):
+        assert abs(tris[tid]["back_midpoint"][0] - (x_ideal - 0.46)) < 1.0
+    assert geom["fiducials"]["cross"] is not None
+    bc = geom["fiducials"]["circle"]
+    assert bc is not None
+    assert abs(bc["cx"] - (tp_chart.BLACK_CIRCLE["ideal_cx"] - 0.46)) < 0.3
+    assert abs(bc["cy"] - tp_chart.BLACK_CIRCLE["ideal_cy"]) < 0.3
+    assert abs(bc["ry_vertical_px"] - tp_chart.BLACK_CIRCLE["expected_radius_px"]) < 0.4
+    assert bc["fit_rms"] < 0.5
+
+
+def test_dvd_variant_arrows_are_detected():
+    """The DVD chart draws white arrows in black boxes; a 480-line raster
+    cuts their tips off."""
+    Y, _, _ = tp_synthesize.synthesize(720, 486, variant="dvd")
+    # White arrow in a black box at the top-left arrow position.
+    assert Y[10, 181] == tp_chart.WHITE_Y10
+    assert Y[10, 172] == tp_chart.BLACK_Y10
+    assert Y[10, 160] == tp_chart.GREY_BACKGROUND_Y10
+    identity = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    # The standard catalog does not find them; the DVD catalog does.
+    std = tp_register.detect_geometry(Y, identity, "standard")
+    assert all(t is None for t in std["fiducials"]["triangles"].values())
+    dvd = tp_register.detect_geometry(Y, identity, "dvd")
+    tris = dvd["fiducials"]["triangles"]
+    for tri in tp_chart.BOUNDARY_TRIANGLES_DVD:
+        t = tris[tri["id"]]
+        assert t is not None, tri["id"]
+        assert abs(t["back_midpoint"][0] - tri["ideal_back_midpoint"][0]) < 1.0
+        assert abs(t["back_midpoint"][1] - tri["ideal_back_midpoint"][1]) <= 1.0
+        assert abs(t["apex_inferred"][1] - tri["ideal_apex"][1]) <= 1.0
+    # On a 480-line (5/1) raster the tips are gone and reported as such.
+    Yc = Y.copy()
+    Yc[:5] = tp_chart.GREY_BACKGROUND_Y10
+    Yc[485:] = tp_chart.GREY_BACKGROUND_Y10
+    cut = tp_register.detect_geometry(Yc, identity, "dvd")
+    assert cut["fiducials"]["triangles"]["TL"] is not None
+    assert cut["fiducials"]["triangles"]["TL"]["apex_detected"] is None
+
+
+def test_register_with_geometry_uses_given_placement():
+    """Fiducials are searched where the given placement puts them, even
+    when the landmark fit alone would have nothing to go on."""
+    Y, _, _, _ = tp_fixtures.simulate_capture(shift_x=6.0)
+    M = np.array([[1.0, 0.0, 6.0], [0.0, 1.0, 0.0]])
+    full = tp_register.register_with_geometry(Y, M_placement=M)
+    assert full["geometry"] is not None
+    cross = full["geometry"]["fiducials"]["cross"]
+    assert abs(cross["x"] - (tp_chart.REGISTRATION_CROSS["ideal_x"] + 6.0)) < 1.0
+    assert all(t is not None for t in
+               full["geometry"]["fiducials"]["triangles"].values())
 
 
 def test_detect_black_circle_noise_sigma_20():
@@ -273,10 +339,10 @@ def test_detect_black_circle_recovers_PAR_elliptical_ring():
     import cv2
     bc = tp_chart.BLACK_CIRCLE
     Y = np.full((486, 720), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
-    r_y = bc["expected_radius_px"]
+    r_y = int(round(bc["expected_radius_px"]))
     r_x = int(round(r_y * tp_chart.NTSC_PAR_X_OVER_Y))
     cv2.ellipse(
-        Y, (bc["ideal_cx"], bc["ideal_cy"]),
+        Y, (int(round(bc["ideal_cx"])), int(round(bc["ideal_cy"]))),
         (r_x, r_y), 0, 0, 360,
         int(tp_chart.BLACK_Y10), bc["ring_thickness_px"], cv2.LINE_AA,
     )
@@ -399,6 +465,9 @@ TESTS = [
     test_detect_registration_cross_subpixel_shift,
     test_detect_registration_cross_noise_sigma_20,
     test_detect_black_circle_identity,
+    test_fiducials_found_on_displaced_capture_with_level_errors,
+    test_dvd_variant_arrows_are_detected,
+    test_register_with_geometry_uses_given_placement,
     test_detect_black_circle_noise_sigma_20,
     test_detect_black_circle_recovers_PAR_elliptical_ring,
     test_detect_geometry_returns_full_block_on_clean_fixture,

@@ -244,10 +244,12 @@ def test_black_circle_catalog():
     bc = tp_chart.BLACK_CIRCLE
     assert bc["id"] == "BC"
     assert bc["kind"] == "black_circle"
-    assert bc["ideal_cx"] == 359
-    assert bc["ideal_cy"] == 243
-    # Measured: vertical semi-axis 242 lines, horizontal 266 px (10:11 PAR).
-    assert bc["expected_radius_px"] == 242
+    # Measured on all seven sources (fit rms under 0.2 px): centred on
+    # the chart's centre line and between rows 242 and 243; vertical
+    # semi-axis 241.6 lines, horizontal 266.1 px (10:11 PAR).
+    assert abs(bc["ideal_cx"] - tp_chart.grid_x(6)) < 0.01
+    assert bc["ideal_cy"] == 242.5
+    assert bc["expected_radius_px"] == 241.6
     assert bc["ring_thickness_px"] == 3
     assert bc["search_band_px"] >= 10
 
@@ -302,7 +304,7 @@ def test_burst_frequencies_are_as_captured():
 
 
 def test_wedge_geometry():
-    # 1.5 MHz at the top of the fan, 5.5 at its tip (as captured: 0.44%
+    # 1.5 MHz at the top of the fan, 5.5 at its tip (as captured: 0.38%
     # lower), rising linearly; 3, 4 and 5 MHz fall just below the grid
     # lines at rows 215.5, 269.5 and 323.5.
     assert approx(tp_chart.wedge_column_freq_at_y(135), 1.49, 0.02)

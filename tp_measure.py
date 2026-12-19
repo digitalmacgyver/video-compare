@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from typing import Any, Dict, Tuple
+from typing import Optional, Any, Dict, Tuple
 
 import numpy as np
 
@@ -89,35 +89,46 @@ def extract_frame(
 
 def pad_to_486(
     Y: np.ndarray, U: np.ndarray, V: np.ndarray,
+    row_offset: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, int]]:
-    """Pad Y/U/V planes up to height=486 with grey-background. No horizontal
-    padding (NTSC active is always 720 wide; mismatches raise).
+    """Place a capture on the 486-line chart canvas: chart row r becomes
+    row r. Rows the capture does not contain are filled with the grey
+    background. No horizontal padding (NTSC active is always 720 wide;
+    mismatches raise).
+
+    row_offset is the capture row of chart row 0, as found by
+    tp_locate.locate(); when omitted the frame is located here. If the
+    chart cannot be found the frame is centred, as a last resort.
     """
+    import tp_locate
     height = Y.shape[0]
     width = Y.shape[1]
     if width != 720:
         raise ValueError(f"unexpected width {width}; expected 720")
-    if height > 486:
-        raise ValueError(f"height {height} exceeds NTSC 486; cannot pad down")
-    if height == 486:
-        return Y, U, V, {"top": 0, "bottom": 0, "left": 0, "right": 0}
-    delta = 486 - height
-    top = delta // 2
-    bottom = delta - top
-    grey_y = tp_chart.GREY_BACKGROUND_Y10
-    grey_c = tp_chart.CHROMA_CENTER
-
-    def _pad(plane, c_w, fill):
-        new = np.full((486, c_w), fill, dtype=plane.dtype)
-        new[top:top + height, :] = plane
-        return new
-
-    Y_padded = _pad(Y, width, grey_y)
-    U_padded = _pad(U, width // 2, grey_c)
-    V_padded = _pad(V, width // 2, grey_c)
-    return Y_padded, U_padded, V_padded, {
-        "top": top, "bottom": bottom, "left": 0, "right": 0
+    if height > 486 + 2 * tp_locate.MAX_ROW_SEARCH:
+        raise ValueError(f"height {height} is not an NTSC SD raster")
+    if row_offset is None:
+        found = tp_locate.locate(Y)
+        row_offset = found["row_offset"]
+        if row_offset is None:
+            row_offset = -((486 - height) // 2)
+    Yc, Uc, Vc, present = tp_locate.to_canvas(Y, U, V, int(row_offset))
+    rows = np.where(present)[0]
+    top = int(rows[0]) if rows.size else 0
+    bottom = int(485 - rows[-1]) if rows.size else 0
+    return Yc, Uc, Vc, {
+        "top": top, "bottom": bottom, "left": 0, "right": 0,
+        "row_offset": int(row_offset),
     }
+
+
+def canvas_for(Y, U, V, data: Optional[Dict[str, Any]] = None):
+    """Place a capture on the chart canvas the way a measurement JSON did
+    (its recorded row offset), so sidecar images line up with the numbers.
+    Without a recorded offset the frame is located afresh."""
+    reg = ((data or {}).get("_meta") or {}).get("registration") or {}
+    Yc, Uc, Vc, _ = pad_to_486(Y, U, V, reg.get("row_offset"))
+    return Yc, Uc, Vc
 
 
 def _apply_affine(M: np.ndarray, x: float, y: float) -> Tuple[float, float]:
@@ -990,7 +1001,8 @@ YC_TIMING_BURST_IDS = ("YC_BURST_0p5MHZ", "YC_BURST_1p0MHZ",
 
 
 def measure_yc_timing(capture_path: str, frame_index: int,
-                      affine, n_frames: int = 3) -> Dict[str, Any]:
+                      affine, n_frames: int = 3,
+                      row_offset: Optional[int] = None) -> Dict[str, Any]:
     """Sample the three YC chroma bursts across `n_frames` successive
     frames and produce the metrics the report needs:
 
@@ -1017,7 +1029,7 @@ def measure_yc_timing(capture_path: str, frame_index: int,
         try:
             Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
                                                    frame_index + delta)
-            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw)
+            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
             frames.append((Yp, Up, Vp))
         except Exception:
             break
@@ -1219,7 +1231,8 @@ def measure_vertical_response(Y, affine) -> Dict[str, Any]:
 
 
 def measure_zone_plate(capture_path: str, frame_index: int,
-                       affine, n_frames: int = 3) -> Dict[str, Any]:
+                       affine, n_frames: int = 3,
+                       row_offset: Optional[int] = None) -> Dict[str, Any]:
     """Measure chroma RMS over the moving-zone-plate region (cells
     3..6, 4..9) and average across `n_frames` successive frames.
 
@@ -1245,7 +1258,7 @@ def measure_zone_plate(capture_path: str, frame_index: int,
         try:
             Y_raw, U_raw, V_raw, _ = extract_frame(capture_path,
                                                    frame_index + delta)
-            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw)
+            Yp, Up, Vp, _ = pad_to_486(Y_raw, U_raw, V_raw, row_offset)
         except Exception:
             break
         bx, by, bw, bh = box_cap
@@ -1329,11 +1342,40 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
     return {"regions": regions_out, "summary": summary}
 
 
+LANDMARK_AGREEMENT_PX = 1.0
+
+
+def _landmark_cross_check(M_locator, landmark_fit) -> Dict[str, Any]:
+    """Compare the picture locator's placement with the independent
+    landmark fit, at the landmarks themselves (where that fit is
+    supported). Disagreement means one of them is wrong."""
+    M_lm = landmark_fit.get("affine_matrix")
+    if M_lm is None:
+        return {"available": False, "agrees": None, "max_disagreement_px": None,
+                "reason": landmark_fit.get("quality_reason")}
+    worst = 0.0
+    for lm in tp_chart.GRID_LANDMARKS:
+        ax, ay = _apply_affine(np.asarray(M_locator), lm["ideal_x"], lm["ideal_y"])
+        bx, by = _apply_affine(np.asarray(M_lm), lm["ideal_x"], lm["ideal_y"])
+        worst = max(worst, float(np.hypot(ax - bx, ay - by)))
+    return {"available": True, "agrees": bool(worst <= LANDMARK_AGREEMENT_PX),
+            "max_disagreement_px": worst, "reason": None}
+
+
+def locate_and_place(Y, U, V):
+    """Locate the chart in a capture and place the capture on the chart
+    canvas. Returns (Y_c, U_c, V_c, location, padding); raises
+    RuntimeError when the chart cannot be found."""
+    import tp_locate
+    loc = tp_locate.locate(Y)
+    if loc["affine_matrix"] is None:
+        raise RuntimeError(loc.get("quality_reason") or "chart not found")
+    Y_c, U_c, V_c, padding = pad_to_486(Y, U, V, loc["row_offset"])
+    return Y_c, U_c, V_c, loc, padding
+
+
 def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     Y, U, V, meta = extract_frame(capture_path, frame_index)
-    Y_p, U_p, V_p, padding = pad_to_486(Y, U, V)
-    meta["raster_processed"] = [720, 486]
-    meta["padding_offsets"] = padding
 
     if meta["progressive_warning"]:
         print(
@@ -1342,25 +1384,47 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
             file=sys.stderr,
         )
 
-    reg_full = tp_register.register_with_geometry(Y_p)
-    reg = reg_full["final"]
+    try:
+        Y_p, U_p, V_p, loc, padding = locate_and_place(Y, U, V)
+    except RuntimeError as e:
+        raise RuntimeError(f"registration failed for {capture_path}: {e}")
+    meta["raster_processed"] = [720, 486]
+    meta["padding_offsets"] = padding
+    meta["raster"] = loc["raster"]
+    M = loc["affine_matrix"]
+    row_offset = loc["row_offset"]
+
+    # The landmark fit and the fiducials no longer place anything: they
+    # are measured features, and an independent check on the locator.
+    variant = loc["chart_variant"]
+    meta["chart_variant"] = variant
+    reg_full = tp_register.register_with_geometry(Y_p, M_placement=M,
+                                                  variant=variant)
+    cross_check = _landmark_cross_check(M, reg_full["initial"])
+    flag, reason = loc["quality_flag"], loc["quality_reason"]
+    if cross_check["available"] and not cross_check["agrees"] and flag == "ok":
+        flag = "degraded"
+        reason = (f"landmark fit disagrees with the picture locator by "
+                  f"{cross_check['max_disagreement_px']:.1f} px")
+    checks = loc["checks"]
     meta["registration"] = {
-        "affine": reg["affine_matrix"].tolist() if reg["affine_matrix"] is not None else None,
-        "residuals_px": reg["residuals_px"],
-        "inliers": reg["inliers"],
-        "total": reg["total"],
+        "method": loc["method"],
+        "affine": np.asarray(M).tolist(),
+        "row_offset": int(row_offset),
+        "shift_x_px": float(loc["shift_x"]),
+        "scale_x": float(loc["scale_x"]),
+        "residuals_px": {"mean": checks["residual_rms_px"],
+                         "max": checks["residual_rms_px"]},
+        "inliers": checks["segments_used"],
+        "total": checks["segments_found"],
+        "checks": checks,
         "landmarks_used": reg_full["initial"].get("landmarks_used", []),
-        "quality_flag": reg["quality_flag"],
-        "quality_reason": reg.get("quality_reason"),
+        "landmark_check": cross_check,
+        "quality_flag": flag,
+        "quality_reason": reason,
     }
+    reg = {"quality_flag": flag}
 
-    if reg["affine_matrix"] is None:
-        raise RuntimeError(
-            f"registration failed for {capture_path}: "
-            f"{reg.get('quality_reason', 'no affine')}"
-        )
-
-    M = reg["affine_matrix"]
     tartan = [sample_region(Y_p, U_p, V_p, r, M) for r in tp_chart.TARTAN_REGIONS]
     grays_raw = [sample_region(Y_p, U_p, V_p, r, M) for r in tp_chart.GRAY_REGIONS]
     grays = []
@@ -1387,8 +1451,10 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M)
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
     radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M)
-    yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3)
-    zone_plate = measure_zone_plate(capture_path, frame_index, M, n_frames=3)
+    yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3,
+                                  row_offset=row_offset)
+    zone_plate = measure_zone_plate(capture_path, frame_index, M, n_frames=3,
+                                    row_offset=row_offset)
     vertical_response = measure_vertical_response(Y_p, M)
 
     return {
@@ -1454,8 +1520,13 @@ def _main():
     print(
         f"wrote {args.output}: "
         f"registration={data['_meta']['registration']['quality_flag']}, "
-        f"residuals_mean={data['_meta']['registration']['residuals_px']['mean']:.2f}px"
+        f"row_offset={data['_meta']['registration']['row_offset']:+d}, "
+        f"shift_x={data['_meta']['registration']['shift_x_px']:+.2f}px, "
+        f"scale_x={data['_meta']['registration']['scale_x']:.4f}"
     )
+    import tp_locate
+    for note in tp_locate.describe(data["_meta"]["raster"]):
+        print(f"  note: {note}")
     if not args.no_overlay:
         stem = os.path.splitext(args.output)[0]
         try:

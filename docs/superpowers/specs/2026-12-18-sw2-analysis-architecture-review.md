@@ -119,7 +119,7 @@ convention), so it is padded 2 lines out of place. Published conventions are 4/2
 odd vertical shift also swaps field parity, which is worth reporting.
 
 **The DVD variant differs in content**, not only in arrow polarity: it reads "525 D1", has
-white arrows on black boxes, has a slightly different horizontal pitch (59.21 px) and no
+white arrows on black boxes, has a slightly different horizontal pitch (59.24 px) and no
 composite artifacts at all. (An earlier draft of this review said it also carried extra
 vertical bursts in cells (2,4) and (2,9). That was wrong: those are the chart's 300 and
 400 TVL bursts, present in every variant, and were simply missing from our catalog. See
@@ -344,7 +344,12 @@ Replaces the free affine in `tp_register.py`.
 - **Estimation:** median projections of luma give sub-pixel positions for every grid
   line. These are matched to the chart's grid model over a search of about +/-20 lines and
   +/-16 px. The match is refined by correlating luma against the synthesized ideal over
-  the interior.
+  the interior. *As built (`tp_locate.py`):* the row offset is the whole-line shift that
+  best correlates the capture's per-row mean darkness with the ideal chart's (search
+  +/-40 lines); the horizontal shift and scale are a robust straight-line fit through the
+  sub-pixel centres of all 56 vertical grid-line segments; the correlation with the placed
+  ideal is one of the self-checks. Darkness is measured relative to the frame's own grey
+  and black, so level errors do not affect the result.
 - **Quality:** the flag is based on agreement between independent estimates (grid model,
   correlation, existing landmark fit as a cross-check) and on self-checks of the result
   (section 5.3), not on inlier residuals alone.

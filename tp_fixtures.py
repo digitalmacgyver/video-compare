@@ -292,10 +292,22 @@ BLANK_Y10 = tp_chart.BLACK_Y10
 SETUP_FRACTION = 0.075   # NTSC-M setup: black sits at 7.5 IRE
 
 
-def _translate_plane(plane, dx, dy, fill):
-    """Shift a plane by (dx, dy). dy must be whole lines; dx may be
-    fractional (linear interpolation). Exposed samples are set to fill."""
+def _translate_plane(plane, dx, dy, fill, scale_x=1.0, pivot_x=None):
+    """Shift a plane by (dx, dy), optionally scaling it horizontally about
+    pivot_x. dy must be whole lines; dx may be fractional (linear
+    interpolation). Exposed samples are set to fill."""
     h, w = plane.shape
+    if scale_x != 1.0:
+        import cv2
+        if pivot_x is None:
+            pivot_x = (w - 1) / 2.0
+        M = np.float32([[scale_x, 0, pivot_x + dx - scale_x * pivot_x],
+                        [0, 1, dy]])
+        out = cv2.warpAffine(plane.astype(np.float32), M, (w, h),
+                             flags=cv2.INTER_CUBIC,
+                             borderMode=cv2.BORDER_CONSTANT,
+                             borderValue=float(fill))
+        return np.clip(np.rint(out), 0, 1023).astype(plane.dtype)
     if float(dx).is_integer():
         dxi = int(dx)
         out = np.full_like(plane, fill)
@@ -316,6 +328,7 @@ def _translate_plane(plane, dx, dy, fill):
 def simulate_capture(
     shift_x: float = 0.0,
     shift_y: int = 0,
+    scale_x: float = 1.0,
     blank_left: int = 0,
     blank_right: int = 0,
     blank_top: int = 0,
@@ -339,6 +352,8 @@ def simulate_capture(
 
     shift_x / shift_y: picture displacement in the 486-line raster
         (positive = right / down). shift_y is whole lines.
+    scale_x: horizontal scale about the centre of the line (x = 359.5),
+        e.g. 0.9962 for the digitally stored chart.
     blank_*: samples at each edge forced to blanking level (black).
     out_height: 486, or 480 for a cropped raster. drop_top is how many of
         the (486 - out_height) removed lines come off the top; default
@@ -389,10 +404,12 @@ def simulate_capture(
 
     # --- picture position ---
     shift_y = int(shift_y)
-    if shift_x != 0 or shift_y != 0:
-        Y = _translate_plane(Y, shift_x, shift_y, BLANK_Y10)
-        U = _translate_plane(U, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER)
-        V = _translate_plane(V, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER)
+    if shift_x != 0 or shift_y != 0 or scale_x != 1.0:
+        Y = _translate_plane(Y, shift_x, shift_y, BLANK_Y10, scale_x, 359.5)
+        U = _translate_plane(U, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER,
+                             scale_x, 359.5 / 2.0)
+        V = _translate_plane(V, shift_x / 2.0, shift_y, tp_chart.CHROMA_CENTER,
+                             scale_x, 359.5 / 2.0)
 
     # --- blanking ---
     h, w = Y.shape
@@ -436,6 +453,7 @@ def simulate_capture(
         "raster": [720, int(out_height)],
         "shift_x": float(shift_x),
         "shift_y": int(shift_y),
+        "scale_x": float(scale_x),
         "drop_top": int(drop_top),
         "row_offset": int(row_offset),
         "blank": {"left": int(blank_left), "right": int(blank_right),
