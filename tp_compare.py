@@ -446,16 +446,37 @@ def _status_text(block: Optional[Dict[str, Any]]) -> str:
             "contaminated": "pattern overlaps other content: not trusted"}.get(status, status)
 
 
+RADIAL_TIP = ("On a composite decoder this is set by Y/C separation, not bandwidth: "
+              "a low figure means the comb filter took tilted fine detail for colour.")
+
+RADIAL_NOTE = (
+    '<p class="legend"><strong>Reading the radial wedge limit.</strong> The spokes of the '
+    "star get finer toward its centre. Walking in from the rim, the limit is the first ring "
+    "where spoke contrast falls below half, in TV lines. It is not a second bandwidth "
+    "figure and need not agree with the \u22123 and \u22126 dB points. The frequency wedge "
+    "is vertical stripes, identical on every line, which a comb filter passes untouched. "
+    "The spokes are tilted, and a 2D comb filter takes tilted fine detail near the colour "
+    "subcarrier (3.58 MHz, about 284 TV lines) for colour and removes it from luma. So on a "
+    "composite decoder a limit near 260 to 350 TV lines is a Y/C separation loss (section "
+    "3, where the same detail appears as false colour), and contrast can recover further "
+    "in: a notch, not a cut-off. A decoder that keeps tilted detail on a still picture, or "
+    "a source that was never composite, reads about 450, as the ideal chart itself does "
+    "on this 720-pixel raster.</p>")
+
+
 def render_resolution(captures: List[Dict[str, Any]]) -> str:
     freqs = ("3", "3.58", "4.2", "5")
     head = ("<tr><th rowspan='2'>Capture</th><th colspan='4' class='grp'>Response at</th>"
             "<th rowspan='2'>\u22123 dB point</th><th rowspan='2'>\u22126 dB point</th>"
-            "<th colspan='3' class='grp'>Radial wedge limit (TV lines)</th></tr><tr>"
+            + _th("Radial wedge limit (TV lines)", RADIAL_TIP, colspan="3", **{"class": "grp"})
+            + "</tr><tr>"
             + "".join(f"<th>{f} MHz</th>" for f in ("3.0", "3.58", "4.2", "5.0"))
-            + _th("all round", "Finest spoke spacing still at half amplitude, all directions.")
-            + _th("horizontal", "From the top and bottom of the star, where the spokes are "
-                  "vertical: horizontal detail.")
-            + _th("vertical", "From the left and right of the star: vertical detail.")
+            + _th("all round", "Finest spoke spacing still at half contrast, averaged over "
+                  "the whole ring. " + RADIAL_TIP)
+            + _th("horizontal", "From the top and bottom of the star, where the spokes run "
+                  "near vertical: horizontal detail. " + RADIAL_TIP)
+            + _th("vertical", "From the left and right of the star, where the spokes run "
+                  "near horizontal: vertical detail. A comb filter leaves this largely alone.")
             + "</tr>")
     rows, footnotes = [], []
     for i, c in enumerate(captures):
@@ -538,7 +559,8 @@ def render_resolution(captures: List[Dict[str, Any]]) -> str:
                + "</tr>", curve_rows)) if curve_rows else ""
 
     notes = "".join(f'<p class="legend">{n}</p>' for n in footnotes)
-    body = (_table(head, rows) + notes + (_series_key(captures) + chart if chart else "")
+    body = (_table(head, rows) + notes + RADIAL_NOTE
+            + (_series_key(captures) + chart if chart else "")
             + curve_table + bursts
             + _figures(captures, "_wedge.png", "Frequency wedge as captured (4x)", "tall")
             + _figures(captures, "_overview_radial.png", "Radial wedge as captured (4x)"))

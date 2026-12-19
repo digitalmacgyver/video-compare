@@ -248,8 +248,10 @@ def test_resolution_points_are_graded_and_beyond_range_is_good():
     assert "&gt;5.4 MHz" in sharp and "mk-bad" not in sharp
     assert "2.50 MHz" in soft and "198 TVL" in soft
     assert soft.count("mk-bad") == 2, soft           # 4.2 MHz and the -6 dB point
-    # radial wedge limits in TV lines
+    # radial wedge limits in TV lines, with how to read them
     assert re.search(r">4\d\d</td>", sharp)
+    assert "Reading the radial wedge limit" in res and "Y/C separation loss" in res
+    assert re.search(r'<th title="[^"]*Y/C separation[^"]*" colspan="3"', res)
     # the curve is charted and tabulated
     assert 'id="chart-resolution"' in res
     assert "Response curve as a table" in res and "Fixed bursts" in res

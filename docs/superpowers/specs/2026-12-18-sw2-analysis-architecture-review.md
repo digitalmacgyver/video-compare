@@ -618,7 +618,7 @@ Verification at the end:
 above was carried out: every suite passes; the regenerated measurements for the seven
 sources match the regression expectations recorded under each step; the report was read
 in a browser section by section. The example in `examples/sw2_chart_comparison/` is that
-report. Nothing has been pushed.
+report.
 
 ## 8. Decisions and open questions
 
