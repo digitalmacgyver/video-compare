@@ -407,6 +407,30 @@ on its gray steps, which is a finding about the device, not a misplaced window.
 - **Everything else is normalised** by the fitted gain and offset before comparison, so
   one level error is reported once.
 
+*As built (`tp_levels.py`, bands in `tp_tolerances.py`):*
+
+- The luma line is fitted through seven mid-range references only (four gray steps, the
+  35% PLUGE box, the grey background, the 20% pulse background). The 0, 7.5, 93.75 and
+  100% references are kept out of the fit, so a clipped end cannot bend it; they are
+  then compared with where the line puts them.
+- An end is **clipping** when its PLUGE pair has lost more than half its separation or
+  the end patch falls more than 3% of the range short of the line, **compressed** at 80%
+  and 1.5%. The pair comparison is relative to the capture's own gain, so a dim capture
+  is not mistaken for a clipping one. If the PLUGE is out of picture the pulse-cell
+  backgrounds still give the shortfall.
+- Chroma gain and hue are one complex gain fitted to the U and V of the six 75% colours.
+  A component is clipped when it sits on the most extreme value its plane reaches in the
+  picture and the fit puts it more than 3% of a 100% colour beyond. Clipped components
+  are dropped and the fit repeated, so dvsc reads its true +32% and not the clipped
+  figure. The 100% red and the two upper staircase steps are clip detectors only.
+- Flat-topped pulses and the black-clipper pulse are not used yet; they belong with the
+  transient measurements.
+- Measured on the seven sources: es35v and dvsc retain setup (+8.0 and +7.2 IRE) and
+  clip white at 940, losing 4.6% and 6.2% of the range; dvsc also clips chroma at 960,
+  losing colour above 76% saturation; snellld is 9.4% low with nothing clipped. After
+  normalisation every colour on every source is within 2.1% of a 100% colour.
+- The DVD chart's bottom-left staircase is blue, not magenta; the catalog carries both.
+
 ### 5.5 Resolution
 
 - Horizontal luma response from the wedge over its whole height (rows 135-353, 1.5 to

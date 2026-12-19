@@ -242,6 +242,16 @@ def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
     assert abs(data["luma_scale"]["slope"] - 0.94) < 0.01
     assert abs(data["level_diagnosis"]["luma"]["gain"] - 0.94) < 0.01
     assert abs(data["level_diagnosis"]["chroma"]["gain"] - 1.0) < 0.02
+    # The levels block sees the same gain error and no clipping.
+    lv = data["levels"]
+    assert abs(lv["luma"]["gain_pct"] + 6.0) < 0.5, lv["luma"]["gain_pct"]
+    assert abs(lv["luma"]["black_ire"]) < 0.3
+    assert {k: v["verdict"] for k, v in lv["clipping"].items()} == \
+        {"white": "none", "black": "none", "chroma": "none"}
+    assert lv["alerts"] == []
+    assert all(p["windows_capture"] for p in lv["points"]
+               if p["measured_y10"] is not None and "windows_capture" in p)
+    json.dumps(data, default=float)                 # the whole result serialises
 
 
 def test_extract_frames_reads_consecutive_frames(tmp_dir):

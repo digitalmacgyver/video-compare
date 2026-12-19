@@ -83,6 +83,12 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
             color = status_color.get(p.get("status", "ok"), ok_color)
             if x1 > x0 and y1 > y0:
                 _draw_box(bgr, x0, y0, x1 - 1, y1 - 1, color, 1)
+    # ---- Luma level references (green; orange where partly lost) ----
+    for p in (data.get("levels") or {}).get("points") or []:
+        color = status_color.get(p.get("status", "ok"), (0, 255, 0))
+        for x0, y0, x1, y1 in p.get("windows_capture") or []:
+            _draw_box(bgr, x0, y0, x1 - 1, y1 - 1, color, 1)
+
     if not drew_patches:
         # JSON from before windows were recorded: draw the catalog boxes.
         for regions, color in ((tp_chart.TARTAN_REGIONS, (255, 255, 0)),
@@ -148,14 +154,14 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
 
     # Header overlay
     cap_name = os.path.basename(capture_path)
-    # Header goes in the plain grey area under the zone plate, where it
-    # covers nothing that is measured.
-    _draw_label(bgr, 190, 342, cap_name, (255, 255, 255))
+    # Header goes in plain grey above and below the SNELL & WILCOX
+    # lettering, where it covers nothing that is measured.
+    _draw_label(bgr, 340, 389, cap_name, (255, 255, 255))
     flag = reg.get("quality_flag", "?")
     inliers = reg.get("inliers", "?")
     total = reg.get("total", "?")
     res_mean = reg.get("residuals_px", {}).get("mean", float("nan"))
-    _draw_label(bgr, 190, 356,
+    _draw_label(bgr, 340, 424,
                 f"reg {flag} inliers {inliers}/{total} resid {res_mean:.2f}px",
                 (255, 255, 255))
 

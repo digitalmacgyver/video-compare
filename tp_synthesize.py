@@ -156,12 +156,13 @@ def _fill_triangle_y(Y: np.ndarray, p1, p2, p3, y10: int = None) -> None:
     cv2.fillPoly(Y, pts, int(y10))
 
 
-def _draw_saturated_chroma_blocks(Y: np.ndarray, U: np.ndarray, V: np.ndarray) -> None:
-    """Render the row-9 blocks: the 100% red block and the magenta
-    staircase at 33/66/100% saturation."""
+def _draw_saturated_chroma_blocks(Y: np.ndarray, U: np.ndarray, V: np.ndarray,
+                                  variant: str = "standard") -> None:
+    """Render the row-9 blocks: the 100% red block and the staircase at
+    33/66/100% saturation (magenta; blue on the DVD chart)."""
     y10, u10, v10 = tp_chart.RED_BLOCK["ideal_yuv10"]
     _fill_rect(Y, U, V, tp_chart.RED_BLOCK["extent"], y10, u10, v10)
-    for r in tp_chart.CHROMA_STAIRCASE_REGIONS:
+    for r in tp_chart.chroma_staircase_regions(variant):
         y10, u10, v10 = r["ideal_yuv10"]
         _fill_rect(Y, U, V, r["extent"], y10, u10, v10)
 
@@ -402,7 +403,7 @@ def synthesize(width: int = 720, height: int = 486,
     _draw_radial_wedge(Y)
     _draw_vertical_bursts(Y)
     _draw_bursts(Y)
-    _draw_saturated_chroma_blocks(Y, U, V)
+    _draw_saturated_chroma_blocks(Y, U, V, variant)
     _draw_chroma_bursts(Y, U, V)
     return Y, U, V
 

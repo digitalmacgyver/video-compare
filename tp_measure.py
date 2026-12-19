@@ -954,9 +954,10 @@ def _sample_box_yuv(Y, U, V, region, affine):
     )
 
 
-def measure_chroma_staircase(Y, U, V, affine) -> Dict[str, Any]:
-    """Sample the three magenta staircase boxes (33/66/100% magenta)
-    and compute the chroma non-linearity + differential phase metrics.
+def measure_chroma_staircase(Y, U, V, affine, variant="standard") -> Dict[str, Any]:
+    """Sample the three staircase boxes (33/66/100% magenta; blue on the
+    DVD chart) and compute the chroma non-linearity + differential phase
+    metrics.
 
     Returns a dict shaped for tp_compare to consume:
 
@@ -971,7 +972,7 @@ def measure_chroma_staircase(Y, U, V, affine) -> Dict[str, Any]:
     regions_out = []
     levels, mags, phases = [], [], []
     ys, us, vs = [], [], []
-    for r in tp_chart.CHROMA_STAIRCASE_REGIONS:
+    for r in tp_chart.chroma_staircase_regions(variant):
         y10, u10, v10, patch_px = _sample_box_yuv(Y, U, V, r, affine)
         du = u10 - tp_chart.CHROMA_CENTER
         dv = v10 - tp_chart.CHROMA_CENTER
@@ -984,6 +985,7 @@ def measure_chroma_staircase(Y, U, V, affine) -> Dict[str, Any]:
         ideal_phase = float(math.degrees(math.atan2(ideal_dv, ideal_du)))
         regions_out.append({
             "id":            r["id"],
+            "name":          r["name"],
             "level":         r["level"],
             "ideal_yuv10":   [ideal_y10, ideal_u10, ideal_v10],
             "measured_yuv10":[y10, u10, v10],
@@ -1861,10 +1863,14 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     meta["tool_version"] = _TOOL_VERSION
 
     luma_scale = fit_gray_ramp(_trusted(gray_levels))
+    # Levels come first: gain, black level, what is clipped, and the
+    # colours with the level error taken out.
+    import tp_levels
+    levels = tp_levels.analyse(frames, M, raster, colors, gray_levels, variant)
 
     geometry_block = _build_geometry_block(reg_full)
     stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"])
-    chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M)
+    chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M, variant)
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
     radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M)
     yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3,
@@ -1890,6 +1896,7 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
         "tartan_right": tartan_right,
         "grays": grays,
         "grays_right": grays_right,
+        "levels": levels,
         "luma_scale": luma_scale,
         "level_diagnosis": diagnose_levels(_trusted(colors), _trusted(gray_levels)),
         "geometry": geometry_block,
@@ -1955,6 +1962,19 @@ def _main():
     )
     import tp_locate
     for note in tp_locate.describe(data["_meta"]["raster"]):
+        print(f"  note: {note}")
+    lv = data.get("levels") or {}
+    if lv.get("luma"):
+        luma, chroma = lv["luma"], lv.get("chroma")
+        line = (f"  levels: luma gain {luma['gain_pct']:+.1f}%, "
+                f"black {luma['black_ire']:+.1f} IRE")
+        if chroma:
+            line += (f", chroma gain {chroma['gain_pct']:+.1f}%, "
+                     f"hue {chroma['hue_deg']:+.1f} deg")
+        print(line)
+    for alert in lv.get("alerts", []):
+        print(f"  ALERT: {alert}")
+    for note in lv.get("headroom_notes", []):
         print(f"  note: {note}")
     if not args.no_overlay:
         stem = os.path.splitext(args.output)[0]

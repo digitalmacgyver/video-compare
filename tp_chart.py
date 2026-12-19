@@ -651,9 +651,11 @@ BURST_REGIONS = (
 # CHROMA NON-LINEARITY STAIRCASE AND RED BLOCK (row 9)
 # =====================================================================
 #
-# Three magenta steps at 33%, 66% and 100% (R = B = level, G = 0), in one
-# bar spanning x = 11.4..161.1, rows 440..477; and a 100% red block at
-# x = 562.6..707.2 over the same rows.
+# Three steps at 33%, 66% and 100% in one bar spanning x = 11.4..161.1,
+# rows 440..477; and a 100% red block at x = 562.6..707.2 over the same
+# rows. The steps are magenta (R = B = level, G = 0) on the analogue
+# chart and blue (B = level) on the DVD chart. The region ids name the
+# positions and are the same for both.
 
 ROW9_BLOCK_ROWS = (439.5, 477.5)
 _CHROMA_STAIRCASE_RAW = [
@@ -671,16 +673,20 @@ RED_BLOCK = {
 }
 
 
-def _build_chroma_staircase_regions():
+def _build_chroma_staircase_regions(variant="standard"):
     out = []
     for rid, level, (xl, xr) in _CHROMA_STAIRCASE_RAW:
         extent = (xl, ROW9_BLOCK_ROWS[0], xr, ROW9_BLOCK_ROWS[1])
         box = int_box(extent, 9.0, 9.0)
-        y10, u10, v10 = rgb_norm_to_yuv10(level, 0.0, level)
+        rgb = (0.0, 0.0, level) if variant == "dvd" else (level, 0.0, level)
+        colour = "blue" if variant == "dvd" else "magenta"
+        y10, u10, v10 = rgb_norm_to_yuv10(*rgb)
         out.append({
             "id":          rid,
+            "name":        f"{colour}_{int(round(level * 100))}",
+            "colour":      colour,
             "level":       float(level),
-            "ideal_rgb":   (level, 0.0, level),
+            "ideal_rgb":   rgb,
             "ideal_yuv10": (y10, u10, v10),
             "extent":      extent,
             "center_xy":   (box[0] + box[2] // 2, box[1] + box[3] // 2),
@@ -692,6 +698,16 @@ def _build_chroma_staircase_regions():
 
 
 CHROMA_STAIRCASE_REGIONS = _build_chroma_staircase_regions()
+CHROMA_STAIRCASE_REGIONS_DVD = _build_chroma_staircase_regions("dvd")
+
+
+def chroma_staircase_regions(variant: str = "standard"):
+    """The row-9 staircase catalog for a chart variant."""
+    if variant == "dvd":
+        return CHROMA_STAIRCASE_REGIONS_DVD
+    if variant == "standard":
+        return CHROMA_STAIRCASE_REGIONS
+    raise ValueError(f"unknown chart variant: {variant}")
 
 
 # =====================================================================
@@ -739,7 +755,7 @@ VERTICAL_BURST_REGIONS = [
 
 PLUGE_X = (132.0, 170.1)
 PLUGE_BAR_X = ((137.4, 141.0), (160.7, 164.4))
-PLUGE_INNER_X = (141.0, 160.7)
+PLUGE_INNER_X = (144.5, 157.5)       # 13 px; the field shows between it and the bars
 PLUGE_LEVELS = {
     "white_outer": BLACK_Y10 + 0.9375 * Y_RANGE,   # 885.25
     "white_inner": float(WHITE_Y10),               # 940
@@ -780,7 +796,7 @@ def _pluge_regions():
             "id": f"PLUGE_{name.upper()}_INNER",
             "extent": inner,
             "expected_y10": PLUGE_LEVELS[f"{name}_inner"],
-            "sample_boxes": [(144, int(top + 0.5) + 22, 14, 10)],
+            "sample_boxes": [(147, int(top + 0.5) + 22, 9, 10)],
         })
     box = _pluge_box(5)
     out.append({
@@ -844,6 +860,75 @@ PULSE_REGIONS = [
     }
     for rid, kind, row, bg, peak, pol in _PULSE_RAW
 ]
+
+
+# =====================================================================
+# LUMA LEVEL REFERENCES
+# =====================================================================
+#
+# Flat areas of known luma, from black to white, used to measure the
+# capture's transfer curve. The gray steps (20 / 40 / 60 / 80 %) are the
+# GRAY_REGIONS above and are not repeated here.
+#
+#   role "mid"         well inside the range: fits gain and black level
+#        "near_black"  7.5 %  } one of each pair: if the pair's separation
+#        "black"       0 %    } collapses, that end is being clipped
+#        "near_white"  93.75 %
+#        "white"       100 %
+
+# Plain grey background, clear of text, the ring and the zone plate.
+BACKGROUND_BOXES = [(200, 384, 130, 12), (380, 332, 140, 36)]
+
+
+def _pulse_background_boxes(region):
+    """Flat background either side of a 2T pulse, 14 px clear of it."""
+    x, y, w, h = region["cell_box"]
+    cx = int(round(region["pulse_center_xy"][0]))
+    left = (x + 6, y + 8, cx - 14 - (x + 6), h - 16)
+    right = (cx + 14, y + 8, x + w - 6 - (cx + 14), h - 16)
+    return [left, right]
+
+
+def _pluge(rid):
+    return next(r for r in PLUGE_REGIONS if r["id"] == rid)
+
+
+def _pulse(rid):
+    return next(r for r in PULSE_REGIONS if r["id"] == rid)
+
+
+LUMA_LEVEL_POINTS = [
+    {"id": "PLUGE_BLACK_INNER", "pct": 0.0, "role": "black",
+     "expected_y10": float(BLACK_Y10),
+     "boxes": _pluge("PLUGE_BLACK_INNER")["sample_boxes"]},
+    {"id": "PULSE_WOB_BG", "pct": 0.0, "role": "black",
+     "expected_y10": float(BLACK_Y10),
+     "boxes": _pulse_background_boxes(_pulse("PULSE_WOB"))},
+    {"id": "PLUGE_BLACK_OUTER", "pct": 7.5, "role": "near_black",
+     "expected_y10": _pluge("PLUGE_BLACK_OUTER")["expected_y10"],
+     "boxes": _pluge("PLUGE_BLACK_OUTER")["sample_boxes"]},
+    {"id": "PULSE_WOG_BG", "pct": 20.0, "role": "mid",
+     "expected_y10": float(GRAY_IDEAL_Y10[0]),
+     "boxes": _pulse_background_boxes(_pulse("PULSE_WOG"))},
+    {"id": "PLUGE_GREY", "pct": 35.0, "role": "mid",
+     "expected_y10": _pluge("PLUGE_GREY")["expected_y10"],
+     "boxes": _pluge("PLUGE_GREY")["sample_boxes"]},
+    {"id": "BACKGROUND", "pct": 50.0, "role": "mid",
+     "expected_y10": float(GREY_BACKGROUND_Y10),
+     "boxes": BACKGROUND_BOXES},
+    {"id": "PLUGE_WHITE_OUTER", "pct": 93.75, "role": "near_white",
+     "expected_y10": _pluge("PLUGE_WHITE_OUTER")["expected_y10"],
+     "boxes": _pluge("PLUGE_WHITE_OUTER")["sample_boxes"]},
+    {"id": "PLUGE_WHITE_INNER", "pct": 100.0, "role": "white",
+     "expected_y10": float(WHITE_Y10),
+     "boxes": _pluge("PLUGE_WHITE_INNER")["sample_boxes"]},
+    {"id": "PULSE_BOW_BG", "pct": 100.0, "role": "white",
+     "expected_y10": float(WHITE_Y10),
+     "boxes": _pulse_background_boxes(_pulse("PULSE_BOW"))},
+]
+
+# Saturated patches used as chroma clip detectors (row 9).
+CHROMA_CLIP_PROBES = ("RED_100", "MAG_100", "MAG_66")
 
 
 # =====================================================================

@@ -356,11 +356,11 @@ pixel-centre positions in a nominal 720x486 capture.
 | Big circle | centre (359.19, 242.5); semi-axes 266.1 px by 241.6 lines | 10:11 pixel aspect ratio; fitted to 0.2 px rms on all seven sources; meets the border lines at top and bottom |
 | Row-2 bursts | rows 58..103 | see frequencies below |
 | Vertical bursts (4..6,1) | x 7..58; rows 165..212, 219..266, 273..319 | tilted 5.15 degrees |
-| PLUGE (4..6,3) | x 132.0..170.1; rows 170.6..206.4, 224.6..260.4, 278.6..314.4 | bars at x 137.4..141.0 and 160.7..164.4; inner patch x 141.0..160.7, 14 lines tall |
+| PLUGE (4..6,3) | x 132.0..170.1; rows 170.6..206.4, 224.6..260.4, 278.6..314.4 | bars at x 137.4..141.0 and 160.7..164.4; inner patch x 144.5..157.5 (13 px, the field shows between it and the bars), 14 lines tall |
 | Frequency wedge (col 10) | centre x 567.1; rows 135..351 | fan of 5 cycles, white centre stripe; not interrupted by the grid lines it crosses |
 | Pulse cells (4..6,12) | x 657.5..715.9; rows 162..215, 216..269, 270..323 | pulse centre x 685.93, FWHM 2.7 px |
 | Radial wedge (8,11) | centre (626.5, 404.5); 21 lines by 23 px radius; hub about 5 lines | 20 spoke pairs |
-| Magenta staircase (9,1)-(9,3) | x 11.4..59.5..107.7..161.1; rows 440..477 | 33, 66, 100% |
+| Chroma staircase (9,1)-(9,3) | x 11.4..59.5..107.7..161.1; rows 440..477 | 33, 66, 100%; magenta on the analogue chart, blue on the DVD chart |
 | Colour bursts (9,5)-(9,8) | x 254.6..288.4, 328.3..394.5, 427.8..469.4; rows 437..459 | the labels sit below, rows 465..480 |
 | Red block (9,10)-(9,12) | x 562.6..707.2; rows 440..477 | 100% red |
 | Moving zone plate | disc centred at x 269.4, 83 px by 73 lines radius | travels vertically, centre y about 210..280; right half of the area is plain grey |
@@ -394,6 +394,8 @@ In MHz as present in an analogue capture (13.5 MHz sampling).
 - The hanging-dot strips sat on the grid line at rows 431..432, not on
   the colour edge at y = 439.5.
 - The gray-step windows were centred 2.5 lines below the strip's centre.
+- The PLUGE inner patch was catalogued 20 px wide; it is 13 px, so the
+  old window's edge columns read the surrounding field.
 - The zone-plate box covered the whole central area, half of which is
   plain grey.
 - Grid landmarks L1, L3 (a burst inside the search window) and L15, L16
