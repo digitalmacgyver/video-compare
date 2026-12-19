@@ -3,6 +3,22 @@
 Used by tp_synthesize, tp_measure, tp_compare. Treats the ideal frame as
 yuv422p10le, BT.601 limited range, at the SDI active raster (720x486).
 
+Coordinate system
+-----------------
+All positions are CHART COORDINATES: the pixel-centre coordinates at which
+a feature appears in a nominal 720x486 capture of the TPG's composite
+output (pixel centres at integer x, y; an edge "at 32.1" lies between
+pixel 32 and pixel 33). They were measured on the SDI reference captures
+(snellhd, snellld, iq agree to 0.1 px) and audited feature by feature; see
+docs/sw2_chart_layout.md. A nominal capture therefore maps to the chart
+with the identity transform, and a real capture differs only by the small
+shift / horizontal scale that the picture locator reports.
+
+Frequencies are in MHz as present in such a capture (13.5 MHz sampling).
+The chart as stored digitally ("525 D1", e.g. the DVD version) is 0.44%
+narrower than its analogue rendering, so its frequencies read 0.44%
+higher: that factor is the locator's horizontal scale, not a chart error.
+
 References:
 - TPG20/21 manual (PAL, page 4.25); NTSC differences per page 4.30 + the
   "What is it?" PDF.
@@ -12,7 +28,7 @@ References:
 from __future__ import annotations
 from typing import Tuple
 
-TP_CHART_VERSION = 1
+TP_CHART_VERSION = 2
 
 # BT.601 limited-range 10-bit
 BLACK_Y10 = 64
@@ -59,134 +75,202 @@ def yuv10_to_rgb8(y10: float, u10: float, v10: float) -> Tuple[int, int, int]:
 
 
 # =====================================================================
-# IDEAL FRAME LAYOUT (720x486 active raster)
+# GRID MODEL
 # =====================================================================
 #
-# Top-left tartan + gray region (Stage 1 scope). Centers are calibrated
-# from the Snell HD SDI capture (see tp_calibrate.py + the snellhd_calib.json
-# checked in under tp_smoke_outputs/).
+# The chart is a 12 x 9 grid of cells. Vertical grid lines sit at
+# GRID_X0 + k * GRID_PITCH_X (k = 0..12) and horizontal lines at
+# GRID_Y0 + j * GRID_PITCH_Y (j = 0..9); each horizontal line occupies
+# the two rows 54j-1 and 54j. Cells are addressed (row, col), 1-based,
+# as in docs/sw2_chart_layout.md.
+
+NTSC_SAMPLE_RATE_MHZ = 13.5  # horizontal sample rate for NTSC SDI 720-wide
+
+GRID_COLS = 12
+GRID_ROWS = 9
+GRID_X0 = 2.37
+GRID_PITCH_X = 59.47
+GRID_Y0 = -0.5
+GRID_PITCH_Y = 54.0
+GRID_LINE_FWHM_PX = 2.3      # 168 ns line at 13.5 MHz
+
+CHART_WIDTH_PX = GRID_COLS * GRID_PITCH_X          # 713.64 px = 52.86 us
+CHART_HEIGHT_LINES = GRID_ROWS * GRID_PITCH_Y      # 486
+# TV lines per picture height for a horizontal frequency: 2 * f * (active
+# line time) * 3/4. With the chart's own width this is 79.3 TVL per MHz
+# (the chart's 300 and 400 TVL bursts measure 3.783 and 5.042 MHz).
+TVL_PER_MHZ = 1.5 * CHART_WIDTH_PX / NTSC_SAMPLE_RATE_MHZ
+# Horizontal size of an analogue capture relative to the stored digital
+# chart (grid pitch 59.47 px against 59.21 px).
+ANALOG_OVER_DIGITAL_H_SCALE = 59.47 / 59.21
+
+
+def grid_x(k: float) -> float:
+    """x of vertical grid line k (0 = left chart edge, 12 = right edge)."""
+    return GRID_X0 + k * GRID_PITCH_X
+
+
+def grid_y(j: float) -> float:
+    """y of horizontal grid line j (0 = top chart edge, 9 = bottom edge)."""
+    return GRID_Y0 + j * GRID_PITCH_Y
+
+
+def cell_rect(row: int, col: int) -> Tuple[float, float, float, float]:
+    """(x_left, y_top, x_right, y_bottom) of cell (row, col), 1-based,
+    measured between the centres of its bounding grid lines."""
+    return (grid_x(col - 1), grid_y(row - 1), grid_x(col), grid_y(row))
+
+
+def cell_center(row: int, col: int) -> Tuple[float, float]:
+    xl, yt, xr, yb = cell_rect(row, col)
+    return ((xl + xr) / 2.0, (yt + yb) / 2.0)
+
+
+def int_box(rect, inset_x: float = 0.0, inset_y: float = 0.0,
+            even: bool = True) -> Tuple[int, int, int, int]:
+    """Integer (x, y, w, h) of the pixels whose centres lie inside a float
+    rect (xl, yt, xr, yb) after insetting it. With even=True the box
+    starts on an even x and has even width, so its 4:2:2 chroma crop is
+    exact."""
+    xl, yt, xr, yb = rect
+    x0 = int(-(-(xl + inset_x) // 1))          # ceil
+    x1 = int((xr - inset_x) // 1)              # floor, inclusive
+    y0 = int(-(-(yt + inset_y) // 1))
+    y1 = int((yb - inset_y) // 1)
+    if even:
+        if x0 % 2:
+            x0 += 1
+        if (x1 - x0 + 1) % 2:
+            x1 -= 1
+    return (x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+
+# Grid segments that are absent because cells are merged.
+# Vertical: (cell_row, line_k). Horizontal: (line_j, cell_col).
+GRID_NO_VLINE = set(
+    [(1, k) for k in (1, 2, 10, 11)]            # tartan / cross composites
+    + [(2, 6)]                                  # "SW2 NTSC" box
+    + [(r, k) for r in (3, 4, 5, 6, 7, 8) for k in (4, 5, 6, 7, 8)]
+    + [(9, k) for k in (1, 2, 6, 10, 11)]       # magenta, 0.5 MHz, red
+)
+GRID_NO_HLINE = set(
+    [(j, c) for j in (3, 4, 5, 6) for c in (4, 5, 6, 7, 8, 9)]   # zone plate
+    + [(j, 12) for j in (4, 5)]                                  # pulse cells
+)
+
+
+# =====================================================================
+# TARTAN BARS AND GRAY STEPS (two sets: top-left and top-right)
+# =====================================================================
 #
-#   Top tartan row    y ~10 :  YEL    CYN    BLU    RED        (75% colors)
-#   Bottom tartan row y ~29 :  MAG    GRN    RED2   CYN2       (75% colors)
-#   Gray strip        y ~44 :  G1     G2     G3     G4         (20/40/60/80% IRE)
+# Each set fills two cells: four patches per row, each half a cell wide.
+#   rows  1..18   top tartan row      (75% colours)
+#   rows 19..38   bottom tartan row   (75% colours)
+#   rows 39..48   gray steps
+# Left set  (cells 1-2):  YEL CYN BLU RED / MAG GRN RED CYN / 20 40 60 80 %
+# Right set (cells 11-12): RED GRN BLU CYN / GRN MAG YEL MAG / 80 60 40 20 %
 #
-# The bottom tartan row contains the OTHER 75% SMPTE colors (magenta, green)
-# plus repeats of red and cyan to create vertical chroma transitions between
-# rows -- the comb-decoder vertical-transient test the SW2 spec describes.
-# Earlier code mislabelled this row as "low saturation"; the codex starter's
-# y=40 sample window straddled the bottom tartan AND the gray strip, mixing
-# saturated chroma with neutral gray to produce values that *looked* like a
-# low-sat row. Calibration against real captures confirmed the bottom row is
-# full 75% saturation.
-#
-# Box dimensions are smaller than the previous 30x27 guess to match the
-# actual content height in the chart (rows are ~18-20 px tall, gray strip is
-# ~10 px tall). Sample window = box * sample.size_frac (defaults to 0.2).
+# "extent" is the patch itself (float rect). "ideal_box" is the measured
+# window: the patch inset by 6 px each side (chroma transitions between
+# patches take several pixels) and by 3 lines (2 for the gray steps).
 
-TARTAN_BOX_W = 30
-TARTAN_BOX_H = 18
-GRAY_BOX_W = 30
-GRAY_BOX_H = 10
+TARTAN_ROW_EDGES = (0.5, 18.5, 38.5)     # top row, bottom row
+GRAY_ROW_EDGES = (38.5, 48.5)
+TARTAN_INSET_X = 6.0
+TARTAN_INSET_Y = 3.0
+GRAY_INSET_X = 5.0
+GRAY_INSET_Y = 2.0
 
-# (id, name, R, G, B) at 75% saturation. Same Rec.601 math for top and bottom;
-# the difference is only the SMPTE color picked per column.
-_TARTAN_TOP_COLORS = [
-    ("YEL",  "yellow_75",   0.75, 0.75, 0.00),
-    ("CYN",  "cyan_75",     0.00, 0.75, 0.75),
-    ("BLU",  "blue_75",     0.00, 0.00, 0.75),
-    ("RED",  "red_75",      0.75, 0.00, 0.00),
-]
+_COLORS_75 = {
+    "yellow":  (0.75, 0.75, 0.00),
+    "cyan":    (0.00, 0.75, 0.75),
+    "green":   (0.00, 0.75, 0.00),
+    "magenta": (0.75, 0.00, 0.75),
+    "red":     (0.75, 0.00, 0.00),
+    "blue":    (0.00, 0.00, 0.75),
+}
 
-_TARTAN_BOT_COLORS = [
-    ("MAG",  "magenta_75",  0.75, 0.00, 0.75),
-    ("GRN",  "green_75",    0.00, 0.75, 0.00),
-    ("RED2", "red_75_b",    0.75, 0.00, 0.00),   # same color as top RED, different position
-    ("CYN2", "cyan_75_b",   0.00, 0.75, 0.75),   # same color as top CYN, different position
-]
-
-# Calibrated centers in 720x486 ideal coords.
-# - Initial values from tp_smoke_outputs/snellhd_calib.json (May 10 2026).
-# - Operator nudge May 11 2026: shift YEL/CYN +2y, BLU/RED +3y, MAG/GRN/RED2/CYN2 +1y,
-#   G1/G2 +2y, G3/G4 +3y -- previous values landed slightly above the visual
-#   center of each box, with G3/G4 close enough to the bottom-tartan row above
-#   that gray-sampling picked up a chroma cast.
-_TARTAN_TOP_CENTERS = [(16, 12), (46, 12), (76, 12), (108, 12)]
-_TARTAN_BOT_CENTERS = [(16, 29), (47, 30), (77, 30), (107, 30)]
-_GRAY_CENTERS       = [(17, 46), (47, 46), (77, 46), (106, 47)]
-
-_SAMPLE = {"kind": "center_window", "size_frac": 0.2}
+# (id, colour) left to right.
+_TARTAN_LEFT = (
+    (("YEL", "yellow"), ("CYN", "cyan"), ("BLU", "blue"), ("RED", "red")),
+    (("MAG", "magenta"), ("GRN", "green"), ("RED2", "red"), ("CYN2", "cyan")),
+)
+_TARTAN_RIGHT = (
+    (("R_RED", "red"), ("R_GRN", "green"), ("R_BLU", "blue"), ("R_CYN", "cyan")),
+    (("R_GRN2", "green"), ("R_MAG", "magenta"), ("R_YEL", "yellow"), ("R_MAG2", "magenta")),
+)
+_SAMPLE = {"kind": "center_window", "size_frac": 1.0}
 
 
-def _box_from_center(cx: int, cy: int, w: int, h: int) -> tuple:
-    """Convert a (cx, cy, w, h) into an (x, y, w, h) box anchored at the
-    top-left. Used to fit the existing region "ideal_box" schema.
-
-    The starting x is snapped to even so the box satisfies the 4:2:2 chroma
-    alignment contract enforced by tp_synthesize._fill_box_yuv422. With w=30
-    (even), `cx - 15` is odd when cx is even — snap right by 1 px in that
-    case. The resulting <=1 px box shift is well inside the flat interior
-    of the tartan/gray content, so sampling is unaffected.
-    """
-    x = cx - w // 2
-    if x % 2 != 0:
-        x += 1
-    return (x, cy - h // 2, w, h)
+def _patch_x(first_col: int, i: int) -> Tuple[float, float]:
+    """x extent of patch i (0..3) of the set starting at cell first_col."""
+    x0 = grid_x(first_col - 1)
+    return (x0 + i * GRID_PITCH_X / 2.0, x0 + (i + 1) * GRID_PITCH_X / 2.0)
 
 
-def _build_tartan_regions():
+def _build_tartan_regions(layout, first_col):
     regions = []
-    for (rid, name, r, g, b), (cx, cy) in zip(_TARTAN_TOP_COLORS, _TARTAN_TOP_CENTERS):
-        y10, u10, v10 = rgb_norm_to_yuv10(r, g, b)
+    for row_i, row in enumerate(layout):
+        yt, yb = TARTAN_ROW_EDGES[row_i], TARTAN_ROW_EDGES[row_i + 1]
+        for i, (rid, colour) in enumerate(row):
+            xl, xr = _patch_x(first_col, i)
+            extent = (xl, yt, xr, yb)
+            y10, u10, v10 = rgb_norm_to_yuv10(*_COLORS_75[colour])
+            regions.append({
+                "id": rid,
+                "name": f"{colour}_75",
+                "kind": "tartan_rect",
+                "extent": extent,
+                "ideal_box": int_box(extent, TARTAN_INSET_X, TARTAN_INSET_Y),
+                "expected": {"y10": y10, "u10": u10, "v10": v10},
+                "sample": _SAMPLE.copy(),
+            })
+    return regions
+
+
+def _build_gray_regions(first_col, levels, prefix):
+    regions = []
+    for i, step in enumerate(levels):          # step = 1..4 for 20..80 %
+        xl, xr = _patch_x(first_col, i)
+        extent = (xl, GRAY_ROW_EDGES[0], xr, GRAY_ROW_EDGES[1])
         regions.append({
-            "id": rid,
-            "name": name,
-            "kind": "tartan_rect",
-            "ideal_box": _box_from_center(cx, cy, TARTAN_BOX_W, TARTAN_BOX_H),
-            "expected": {"y10": y10, "u10": u10, "v10": v10},
-            "sample": _SAMPLE.copy(),
-        })
-    for (rid, name, r, g, b), (cx, cy) in zip(_TARTAN_BOT_COLORS, _TARTAN_BOT_CENTERS):
-        y10, u10, v10 = rgb_norm_to_yuv10(r, g, b)
-        regions.append({
-            "id": rid,
-            "name": name,
-            "kind": "tartan_rect",
-            "ideal_box": _box_from_center(cx, cy, TARTAN_BOX_W, TARTAN_BOX_H),
-            "expected": {"y10": y10, "u10": u10, "v10": v10},
+            "id": f"{prefix}G{step}",
+            "name": f"gray_step_{step * 20}",
+            "kind": "gray_step",
+            "extent": extent,
+            "ideal_box": int_box(extent, GRAY_INSET_X, GRAY_INSET_Y),
+            "expected": {"y10": GRAY_IDEAL_Y10[step - 1], "u10": 512, "v10": 512},
             "sample": _SAMPLE.copy(),
         })
     return regions
 
 
-def _build_gray_regions():
-    return [
-        {
-            "id": f"G{i+1}",
-            "name": f"gray_step_{int((i + 1) * 20)}",
-            "kind": "gray_step",
-            "ideal_box": _box_from_center(
-                _GRAY_CENTERS[i][0], _GRAY_CENTERS[i][1],
-                GRAY_BOX_W, GRAY_BOX_H,
-            ),
-            "expected": {"y10": GRAY_IDEAL_Y10[i], "u10": 512, "v10": 512},
-            "sample": _SAMPLE.copy(),
-        }
-        for i in range(4)
-    ]
+TARTAN_REGIONS = _build_tartan_regions(_TARTAN_LEFT, 1)
+GRAY_REGIONS = _build_gray_regions(1, (1, 2, 3, 4), "")
+# Second, independent set at the top right. Same levels, different order.
+TARTAN_REGIONS_RIGHT = _build_tartan_regions(_TARTAN_RIGHT, 11)
+GRAY_REGIONS_RIGHT = _build_gray_regions(11, (4, 3, 2, 1), "R_")
+# id of the left-set patch that carries the same colour / level.
+RIGHT_SET_TWIN = {
+    "R_RED": "RED", "R_GRN": "GRN", "R_BLU": "BLU", "R_CYN": "CYN",
+    "R_GRN2": "GRN", "R_MAG": "MAG", "R_YEL": "YEL", "R_MAG2": "MAG",
+    "R_G1": "G1", "R_G2": "G2", "R_G3": "G3", "R_G4": "G4",
+}
 
-
-TARTAN_REGIONS = _build_tartan_regions()
-GRAY_REGIONS = _build_gray_regions()
+# Black "interlace check" box with a thin oblique white line (cell 1,3).
+INTERLACE_BOX = {
+    "extent": (130.8, 23.3, 170.2, 48.6),
+    "line": ((136.0, 27.6), (166.0, 44.6)),
+}
 
 
 # =====================================================================
 # IDEAL PICTURE BOX
 # =====================================================================
 #
-# Active picture extent in ideal 720x486 coords (full SDI raster). Used by
-# detect_geometry to compare the apex-derived active picture box (in
-# capture coords) against where the chart's ideal active picture would
-# appear in capture coords after the final affine.
+# Active picture extent in chart coords (full SDI raster). The chart
+# itself spans x = GRID_X0 .. grid_x(12) (2.4 .. 716.0); the columns
+# outside it are blanking in a real capture.
 
 IDEAL_PICTURE_BOX = {"left": 0, "top": 0, "right": 719, "bottom": 485}
 IDEAL_PICTURE_BOX_CORNERS = [
@@ -195,66 +279,39 @@ IDEAL_PICTURE_BOX_CORNERS = [
     (IDEAL_PICTURE_BOX["left"],  IDEAL_PICTURE_BOX["bottom"]),  # BL
     (IDEAL_PICTURE_BOX["right"], IDEAL_PICTURE_BOX["bottom"]),  # BR
 ]
+CHART_BOX = {"left": GRID_X0, "top": GRID_Y0,
+             "right": grid_x(GRID_COLS), "bottom": grid_y(GRID_ROWS)}
 
 
 # =====================================================================
 # REGISTRATION LANDMARK CATALOG
 # =====================================================================
 #
-# Black grid intersections on the grey background. 12 anchors in the safe
-# interior of the chart (avoiding the tartan/gray strip on the upper-left,
-# the busy top of the chart, and the chart border).
-#
-# Grid spacing: 60 px (x) × 54 px (y), so valid intersections are multiples
-# of 60 and 54.
-#
-# Diagnostic context: the Stage 1 catalog (8 anchors including L8 at
-# (360, 378) and L1-L3 at y=54) gave only 4 of 8 surviving RANSAC -- L8 has
-# no clean intersection, the top row was near the boundary triangles and
-# tartan and showed 1-4 px noise. The y∈{108..270} interior gives sub-px
-# residuals against a single-affine fit on the real captures.
+# Black grid intersections on the grey background, away from the tartan,
+# the moving zone plate, the merged text boxes and the row-2 bursts (the
+# former L1 and L3 at lines 4 and 8 had a burst inside their search
+# window, and L15 and L16 on line 1 had the big circle's arc in theirs).
+# Positions are intersections of the grid model: (line k, line j).
 
 _LANDMARK_GRID = [
-    # (id, ideal_x, ideal_y) — May 2026 catalog refresh after chart-layout
-    # review (docs/sw2_chart_layout.md). Anchors dropped:
-    #   L2  (360, 108): the cells above L2 are the merged 2-wide "SW2/NTSC"
-    #                   text box (cells (2,6)+(2,7)) with no vertical grid
-    #                   line at x=360 — no proper "+" intersection here.
-    #   L5  (360, 162), L6 (480, 162),
-    #   L8  (360, 216), L11 (420, 270): all sit inside the moving zone-plate
-    #                   reserved area (cells (3,4)–(6,9)) where the chart
-    #                   pattern is non-deterministic per frame.
-    # Added:
-    #   L13, L14 at (180, 378) and (540, 378) — shared corners of empty /
-    #   circle-only cells just below the zone plate and above the S&W banner.
-    #   L15, L16 at (180, 54) and (540, 54) — top-row anchors near the gray
-    #   strip / upper-left composite, intended to constrain the affine close
-    #   to the y≈46 gray-strip sample row and prevent extrapolation drift.
-    # Note: intersection points are 2x2-px dark regions (grid lines are 2 px
-    # wide w/ ~1 px antialias falloff), so detected positions can land on
-    # any of the 4 corner pixels — operator-observed ±1 px wobble is expected.
-    ("L1",  240, 108),
-    ("L3",  480, 108),
-    ("L4",  180, 162),
-    ("L7",  180, 216),
-    ("L9",  540, 216),
-    ("L10", 180, 270),
-    ("L12", 540, 270),
-    ("L13", 180, 378),
-    ("L14", 540, 378),
-    ("L15", 180,  54),
-    ("L16", 540,  54),
+    ("L4",  3, 3),
+    ("L7",  3, 4),
+    ("L9",  9, 4),
+    ("L10", 3, 5),
+    ("L12", 9, 5),
+    ("L13", 3, 7),
+    ("L14", 9, 7),
 ]
 
 GRID_LANDMARKS = [
     {
         "id": rid,
         "kind": "grid_intersection",
-        "ideal_x": x,
-        "ideal_y": y,
+        "ideal_x": round(grid_x(k), 2),
+        "ideal_y": grid_y(j),
         "search_window_px": 24,
     }
-    for rid, x, y in _LANDMARK_GRID
+    for rid, k, j in _LANDMARK_GRID
 ]
 
 
@@ -262,21 +319,14 @@ GRID_LANDMARKS = [
 # BOUNDARY TRIANGLES (Stage 2)
 # =====================================================================
 #
-# 4 corner-region triangles that mark the picture boundaries. TL/TR point
-# UP (apex toward top edge); BL/BR point DOWN (apex toward bottom edge).
-# The base of each triangle (back edge, furthest from the picture edge it
-# marks) sits 30 px inside the chart from the corresponding edge.
-#
-# Registration uses the back corners (clip-resistant). The apex can be
-# either detected from data or inferred from back_midpoint + chart-spec
-# offset (apex - back_midpoint).
+# Four black arrows on grid lines 3 and 9, pointing at the top and bottom
+# picture edges. Each is 18 px wide at its base (16 lines in from the
+# edge) and narrows by 1 px per line; its tip lies at the picture edge, so
+# a capture that drops lines cuts the tip off.
 
-# Triangle dimensions from operator calibration against the snellhd SDI
-# capture (tp_smoke_outputs/stage2_calib.json, May 11 2026): triangles are
-# smaller than the canonical SW2 spec implied. Real-chart parameters:
-_BASE_HALF = 8    # half the back-edge width (16 px total)
-_HEIGHT    = 15   # apex distance from back_midpoint
-_BACK_INSET = 16  # back edge sits 16 px inside the chart from the edge
+_BASE_HALF = 9     # half the back-edge width (18 px total)
+_HEIGHT    = 16    # apex distance from back_midpoint
+_BACK_INSET = 16   # back edge sits 16 lines inside the chart from the edge
 
 
 def _make_triangle(rid, orientation, x_center, edge):
@@ -307,15 +357,13 @@ def _make_triangle(rid, orientation, x_center, edge):
     }
 
 
-# Triangle x-centers from operator calibration against snellhd. The real
-# chart is SYMMETRIC top/bottom (not asymmetric on the bottom edge as I'd
-# initially inferred from the cell-border reading) — all four triangle
-# midpoints sit at x=181 (left) or x=538 (right).
+_TRI_X_LEFT = int(round(grid_x(3)))     # 181
+_TRI_X_RIGHT = int(round(grid_x(9)))    # 538
 BOUNDARY_TRIANGLES = [
-    _make_triangle("TL", "apex_up",   181, "top"),
-    _make_triangle("TR", "apex_up",   538, "top"),
-    _make_triangle("BL", "apex_down", 181, "bottom"),
-    _make_triangle("BR", "apex_down", 538, "bottom"),
+    _make_triangle("TL", "apex_up",   _TRI_X_LEFT,  "top"),
+    _make_triangle("TR", "apex_up",   _TRI_X_RIGHT, "top"),
+    _make_triangle("BL", "apex_down", _TRI_X_LEFT,  "bottom"),
+    _make_triangle("BR", "apex_down", _TRI_X_RIGHT, "bottom"),
 ]
 
 
@@ -323,22 +371,19 @@ BOUNDARY_TRIANGLES = [
 # REGISTRATION CROSS (Stage 2)
 # =====================================================================
 #
-# Picture-center sub-pixel registration feature: a black box containing a
-# centered white "+". Used for sub-pixel registration accuracy and for
-# detecting directionally-biased aperture / sharpening filters via the
-# horizontal-vs-vertical arm-length asymmetry.
+# A black box (cell 1,10) containing a white "+". The vertical arm is
+# 17 lines long, the horizontal arm 21 px; both are about 3 px thick.
 
-# Position from operator calibration against snellhd: cross is at (568, 36)
-# in the upper-right composite (cells (1,10)/(1,11) area, below the top-row
-# tartan strip rather than next to it).
 REGISTRATION_CROSS = {
     "id": "RC",
     "kind": "registration_cross",
     "ideal_x": 568,
     "ideal_y": 36,
-    "ideal_arm_len_px": 17,    # tip-to-tip length of each arm
+    "ideal_arm_len_px": 17,           # vertical arm, tip to tip
+    "ideal_arm_len_h_px": 21,         # horizontal arm, tip to tip
     "ideal_arm_thickness_px": 3,
     "box_size_px": 24,
+    "box_extent": (547.2, 23.5, 587.6, 48.5),
     "search_window_px": 40,
 }
 
@@ -347,152 +392,243 @@ REGISTRATION_CROSS = {
 # BLACK CIRCLE (Stage 2)
 # =====================================================================
 #
-# Black ring centered on the picture. Diameter = picture height (486 px),
-# ring thickness 168 ns @ 13.5 MHz ~ 3 samples. Used to measure aspect
-# ratio (rx vs ry) and any picture-vs-spec scaling drift.
+# Black ring centred on the picture, drawn with the NTSC 10:11 pixel
+# aspect ratio: in raster coords it is an ellipse with vertical semi-axis
+# 242 lines and horizontal semi-axis 266 px.
 
-# Operator calibration confirmed the real chart is rendered with NTSC
-# 10:11 PAR baked in — the captured ring is elliptical (rx ≈ 266, ry ≈ 242,
-# ratio ≈ 11/10). We keep the catalog and the synthesizer at the chart-
-# spec literal (round circle, radius = picture_height / 2 = 243), so the
-# synthesized fixture is round and clean. On real captures the elliptical
-# ring still detects within the annulus on its y-axis sides; cv2.fitEllipse
-# returns biased rx/ry that under-report the PAR aspect (aspect_ratio_check
-# ≈ 1.0 not ≈ 0.91 — a known limitation; flag for future PAR-aware fit).
+# NTSC pixel aspect ratio: the 720x486 raster is displayed at 4:3, so a
+# logically round shape appears with horizontal semi-axis = vertical
+# semi-axis * 11/10.
+NTSC_PAR_X_OVER_Y = 11.0 / 10.0
+
 BLACK_CIRCLE = {
     "id": "BC",
     "kind": "black_circle",
     "ideal_cx": 359,
     "ideal_cy": 243,
-    "expected_radius_px": 243,
+    "expected_radius_px": 242,
     "ring_thickness_px": 3,
     "search_band_px": 15,
 }
 
 
 # =====================================================================
-# BURST / WEDGE REGIONS (Stage 3 — frequency response)
+# LUMA BURSTS AND THE FREQUENCY WEDGE
 # =====================================================================
 #
-# Frequency probes drawn elsewhere on the chart. Each region is sampled
-# (after Stage 2 affine) and FFT-analyzed by tp_freq.measure().
+# Row 2 carries six fixed bursts, cell (8,2) a seventh. Each is a
+# full-amplitude (black to white) sinusoid. "extent" is the burst itself;
+# "ideal_box" is the measured window, inset 5 px / 4 lines.
 #
-# Coordinates here are initial values picked from docs/sw2_chart_layout.md;
-# operator calibration via tp_calibrate.py --preset stage3-bursts can refine
-# them on real captures.
+# frequency_MHz is the HORIZONTAL frequency in a nominal capture. The
+# chart labels "4.43" and "4.28" are the PAL chart's values: the NTSC
+# chart is the PAL one stretched to the longer NTSC line, so they come
+# out at 4.36 and 4.22 MHz. The diagonal bursts are 300 and 400 TVL along
+# their normal; their horizontal components are 2.66 and 3.56 MHz, the
+# latter at the colour subcarrier by design.
 
-NTSC_SAMPLE_RATE_MHZ = 13.5  # horizontal sample rate for NTSC SDI 720-wide
+_BURST_INSET_X = 5.0
+_BURST_INSET_Y = 4.0
 
-# NTSC pixel aspect ratio: the 720x486 raster is displayed at 4:3, so each
-# pixel is taller than wide by 10/11. A chart pattern that is logically a
-# perfect circle therefore appears in raster coords as an ellipse with
-# horizontal semi-axis = vertical semi-axis * 11/10. Used by the black-
-# circle detector to size its elliptical annulus, and by tp_fiducial_crops
-# to predict the visible ring path when the detector returns None.
-NTSC_PAR_X_OVER_Y = 11.0 / 10.0
 
-# 300/400 tvl diagonal bursts: TVL maps to horizontal frequency at
-# fs/(2 * picture_width_px / tvl) ≈ ; we use plausible nominal values that
-# match the labels visible on the chart. The classifier doesn't depend on
-# absolute frequency, only relative modulation across regions.
-# Boxes are 28x28 centered in each 60x54 cell so they leave a >=12-px
-# margin from cell borders. This keeps bursts clear of grid-landmark
-# search windows (24-px window = 12-px half-width) at neighboring cell
-# corners.
+def _burst_extent(row, col, xl, xr):
+    yt = grid_y(row - 1) + 4.5
+    yb = grid_y(row) - 4.5
+    return (float(xl), yt, float(xr), yb)
+
+
+_SQRT2 = 2.0 ** 0.5
+
+
+def _tvl_to_mhz(tvl):
+    return tvl / TVL_PER_MHZ
+
+
+def _diag(tvl, sign):
+    """Horizontal MHz and vertical cycles/line of an N-TVL burst whose
+    stripes run at 45 degrees on the displayed picture."""
+    return (_tvl_to_mhz(tvl / _SQRT2),
+            sign * (tvl / _SQRT2) / (2.0 * CHART_HEIGHT_LINES))
+
+
+_D300 = _diag(300, -1)
+_D400 = _diag(400, +1)
+
+# phase_deg: phase of the sinusoid at the centre of the extent (0 = white),
+# measured on the reference captures so the synthesized chart lines up
+# with a real one stripe for stripe.
 _BURST_RAW = [
-    # (id,                kind,             freq_MHz, ideal_box,          extras)
-    ("BURST_3p58",        "burst_vertical", 3.58,     (76,  67,  28, 28), {}),
-    ("BURST_4p43",        "burst_vertical", 4.43,     (616, 67,  28, 28), {}),
-    ("BURST_4p286_SECAM", "burst_vertical", 4.286,    (76,  391, 28, 28), {}),
-    ("BURST_300TVL_DIAG", "burst_diagonal", 3.95,     (256, 67,  28, 28), {"stripe_angle_deg": 45}),
-    ("BURST_400TVL_DIAG", "burst_diagonal", 5.27,     (436, 67,  28, 28), {"stripe_angle_deg": 45}),
-    # Continuous frequency wedge in column 10 (cells 3..6,10) spans
-    # 1.5 MHz at y=108 to 5.5 MHz at y=324 (slope 1 MHz per 54 px).
-    # Sample at 0.5 MHz intervals — 7 measurement points characterizes the
-    # rolloff curve cleanly and falls within the wedge column on the chart.
-    ("WEDGE_2p0MHz",      "wedge_segment",  2.0,      (556, 121, 28, 28), {}),
-    ("WEDGE_2p5MHz",      "wedge_segment",  2.5,      (556, 148, 28, 28), {}),
-    ("WEDGE_3MHz",        "wedge_segment",  3.0,      (556, 175, 28, 28), {}),
-    ("WEDGE_3p5MHz",      "wedge_segment",  3.5,      (556, 202, 28, 28), {}),
-    ("WEDGE_4MHz",        "wedge_segment",  4.0,      (556, 229, 28, 28), {}),
-    ("WEDGE_4p5MHz",      "wedge_segment",  4.5,      (556, 256, 28, 28), {}),
-    ("WEDGE_5MHz",        "wedge_segment",  5.0,      (556, 283, 28, 28), {}),
-    # Row-9 Y/C timing chroma bursts (alternating chroma stripes at the
-    # labeled frequency). Used to measure chroma bandwidth AND the cross-
-    # luma (dot-crawl) that the decoder injects at chroma transitions.
-    # 0.5 MHz (cells 9,6-7) is blue/yellow alternation; 1.0/1.5 MHz
-    # (cells 9,5 and 9,8) are red/cyan alternation.
-    ("YC_BURST_1p0MHZ",   "chroma_burst",   1.0,      (252, 446, 36, 28),
-        {"color_pair": "red_cyan"}),
-    ("YC_BURST_0p5MHZ",   "chroma_burst",   0.5,      (312, 446, 96, 28),
-        {"color_pair": "blue_yellow"}),
-    ("YC_BURST_1p5MHZ",   "chroma_burst",   1.5,      (432, 446, 36, 28),
-        {"color_pair": "red_cyan"}),
+    # (id, kind, horizontal MHz, extent, extras)
+    ("BURST_3p58",        "burst_vertical", 3.564, _burst_extent(2, 2,  68.5, 115.5),
+        {"label": "3.58 MHz", "phase_deg": -172.0}),
+    ("BURST_300TVL_V",    "burst_vertical", round(_tvl_to_mhz(300), 3),
+        _burst_extent(2, 4,  188.5, 232.5),
+        {"label": "300 TVL", "tvl": 300, "phase_deg": 158.0}),
+    ("BURST_300TVL_DIAG", "burst_diagonal", round(_D300[0], 3),
+        _burst_extent(2, 5,  244.5, 296.5),
+        {"label": "300 TVL diagonal", "tvl": 300, "fy_cycles_per_line": _D300[1],
+         "stripe_angle_deg": 45, "phase_deg": -129.0}),
+    ("BURST_400TVL_DIAG", "burst_diagonal", round(_D400[0], 3),
+        _burst_extent(2, 8,  422.5, 474.5),
+        {"label": "400 TVL diagonal", "tvl": 400, "fy_cycles_per_line": _D400[1],
+         "stripe_angle_deg": 45, "phase_deg": 47.0}),
+    ("BURST_400TVL_V",    "burst_vertical", round(_tvl_to_mhz(400), 3),
+        _burst_extent(2, 9,  482.5, 532.5),
+        {"label": "400 TVL", "tvl": 400, "phase_deg": 150.0}),
+    ("BURST_4p43",        "burst_vertical", 4.358, _burst_extent(2, 11, 601.5, 653.5),
+        {"label": "4.43 MHz (PAL SC)", "phase_deg": -67.0}),
+    ("BURST_4p286_SECAM", "burst_vertical", 4.213, _burst_extent(8, 2,  68.5, 115.5),
+        {"label": "4.28 MHz (SECAM)", "phase_deg": -172.0}),
 ]
 
-# Continuous-wedge geometry for synth rendering and visual crops.
-# Spans cells (3..6, 10) of the chart. Frequency rises linearly from
-# `freq_top` at y=`y_top` to `freq_bottom` at y=`y_bottom`.
-# `x` is inset by 16 px from the cell border at x=540 so neither the
-# vertical grid line at x=540 nor grid landmark L9's 24-px search
-# window (x=528..552) is contaminated by wedge stripes. Real captures
-# already exhibit a similar inset; the existing 28-wide measurement
-# boxes (x=556..584) fit cleanly inside.
-WEDGE_COLUMN = {
-    "x":           556,
-    "y_top":       108,
-    "y_bottom":    324,
-    "width":       44,
-    "freq_top":    1.5,
-    "freq_bottom": 5.5,
-}
+# Continuous frequency wedge in column 10: a fan of 5 cycles, white
+# stripe at its centre, whose frequency rises linearly down the picture
+# from 1.5 MHz to 5.5 MHz (S&W description; 1.49 to 5.46 as captured).
+# It occupies rows 135..351 and crosses the grid lines at rows 161.5,
+# 215.5, 269.5 and 323.5, which the chart uses as tick marks for the
+# numerals 3, 4 and 5 printed just above them.
+WEDGE_CENTER_X = 567.1
+WEDGE_REF_Y = 135.3
+WEDGE_REF_MHZ = 1.4935
+WEDGE_MHZ_PER_ROW = 0.018302
+WEDGE_N_CYCLES = 5.0
+WEDGE_FIRST_ROW = 135
+WEDGE_LAST_ROW = 351
 
 
 def wedge_column_freq_at_y(y: float) -> float:
-    """Return the local frequency (MHz) at vertical position y inside the
-    continuous wedge. Used by tp_synthesize and by tp_compare's visual
-    crop labeling to keep both sides consistent."""
-    w = WEDGE_COLUMN
-    t = (y - w["y_top"]) / (w["y_bottom"] - w["y_top"])
-    return w["freq_top"] + t * (w["freq_bottom"] - w["freq_top"])
+    """Local frequency (MHz, nominal capture) of the wedge at row y."""
+    return WEDGE_REF_MHZ + (y - WEDGE_REF_Y) * WEDGE_MHZ_PER_ROW
 
 
-# =====================================================================
-# CHROMA NON-LINEARITY STAIRCASE (cells 9,1 - 9,3)
-# =====================================================================
-#
-# Three magenta boxes at increasing saturation: 33%, 66%, 100%. Each
-# box is full magenta (R=B=N, G=0) so both chroma magnitude AND luma
-# scale linearly with N. Used to measure chroma gain linearity (does
-# chroma scale 1:2:3 as expected?) and differential phase (does the
-# hue stay constant across the three boxes?).
-#
-# Sample windows are 28x18 centered in the 60x54 cells.
+def wedge_row_for_freq(freq_mhz: float) -> float:
+    """Row at which the wedge has the given frequency."""
+    return WEDGE_REF_Y + (freq_mhz - WEDGE_REF_MHZ) / WEDGE_MHZ_PER_ROW
 
-_CHROMA_STAIRCASE_RAW = [
-    # (id,       level (0..1), center_xy)
-    ("MAG_33",   1.0 / 3.0,    (30,  459)),
-    ("MAG_66",   2.0 / 3.0,    (90,  459)),
-    ("MAG_100",  1.0,          (150, 459)),
+
+def wedge_half_width_at_y(y: float) -> float:
+    """Half the width (px) of the fan at row y."""
+    period = NTSC_SAMPLE_RATE_MHZ / wedge_column_freq_at_y(y)
+    return 0.5 * WEDGE_N_CYCLES * period
+
+
+# Box that contains the whole wedge (used for crops).
+WEDGE_COLUMN = {
+    "x":           542,
+    "y_top":       WEDGE_FIRST_ROW,
+    "y_bottom":    WEDGE_LAST_ROW + 1,
+    "width":       52,
+    "freq_top":    wedge_column_freq_at_y(WEDGE_FIRST_ROW),
+    "freq_bottom": wedge_column_freq_at_y(WEDGE_LAST_ROW + 1),
+    "center_x":    WEDGE_CENTER_X,
+    "n_cycles":    WEDGE_N_CYCLES,
+}
+
+
+def _wedge_segment(freq):
+    """Fixed-size probe box on the wedge at the row where it has `freq`."""
+    yc = int(round(wedge_row_for_freq(freq)))
+    return (554, yc - 14, 28, 28)
+
+
+_WEDGE_SEGMENTS = [
+    ("WEDGE_2p0MHz", 2.0), ("WEDGE_2p5MHz", 2.5), ("WEDGE_3MHz", 3.0),
+    ("WEDGE_3p5MHz", 3.5), ("WEDGE_4MHz", 4.0), ("WEDGE_4p5MHz", 4.5),
+    ("WEDGE_5MHz", 5.0),
 ]
+
+# Row-9 colour bursts: 75% red/cyan at 1.0 and 1.5 MHz, 75% blue/yellow
+# at 0.5 MHz (0.996, 1.494 and 0.498 MHz as captured). The first-named
+# colour is at the centre of each burst.
+_CHROMA_BURST_RAW = [
+    ("YC_BURST_1p0MHZ", 0.9956, (254.6, 436.5, 288.4, 459.5), "red_cyan"),
+    ("YC_BURST_0p5MHZ", 0.4978, (328.3, 436.5, 394.5, 459.5), "blue_yellow"),
+    ("YC_BURST_1p5MHZ", 1.4935, (427.8, 436.5, 469.4, 459.5), "red_cyan"),
+]
+
+YC_COLOR_PAIRS = {
+    "red_cyan":    (_COLORS_75["red"], _COLORS_75["cyan"]),
+    "blue_yellow": (_COLORS_75["blue"], _COLORS_75["yellow"]),
+}
+
+BURST_REGIONS = (
+    [
+        {
+            "id":            rid,
+            "kind":          kind,
+            "frequency_MHz": freq,
+            "extent":        extent,
+            "ideal_box":     int_box(extent, _BURST_INSET_X, _BURST_INSET_Y),
+            "sample":        {"kind": "center_window", "size_frac": 1.0},
+            **extras,
+        }
+        for rid, kind, freq, extent, extras in _BURST_RAW
+    ]
+    + [
+        {
+            "id":            rid,
+            "kind":          "wedge_segment",
+            "frequency_MHz": freq,
+            "ideal_box":     _wedge_segment(freq),
+            "sample":        {"kind": "center_window", "size_frac": 1.0},
+        }
+        for rid, freq in _WEDGE_SEGMENTS
+    ]
+    + [
+        {
+            "id":            rid,
+            "kind":          "chroma_burst",
+            "frequency_MHz": freq,
+            "extent":        extent,
+            "ideal_box":     int_box(extent, 1.0, 2.5),
+            "sample":        {"kind": "center_window", "size_frac": 1.0},
+            "color_pair":    pair,
+        }
+        for rid, freq, extent, pair in _CHROMA_BURST_RAW
+    ]
+)
+
+
+# =====================================================================
+# CHROMA NON-LINEARITY STAIRCASE AND RED BLOCK (row 9)
+# =====================================================================
+#
+# Three magenta steps at 33%, 66% and 100% (R = B = level, G = 0), in one
+# bar spanning x = 11.4..161.1, rows 440..477; and a 100% red block at
+# x = 562.6..707.2 over the same rows.
+
+ROW9_BLOCK_ROWS = (439.5, 477.5)
+_CHROMA_STAIRCASE_RAW = [
+    # (id,      level,      x extent)
+    ("MAG_33",  1.0 / 3.0,  (11.35, 59.45)),
+    ("MAG_66",  2.0 / 3.0,  (59.45, 107.65)),
+    ("MAG_100", 1.0,        (107.65, 161.10)),
+]
+RED_BLOCK = {
+    "id": "RED_100",
+    "extent": (562.6, ROW9_BLOCK_ROWS[0], 707.2, ROW9_BLOCK_ROWS[1]),
+    "ideal_yuv10": rgb_norm_to_yuv10(1.0, 0.0, 0.0),
+    "ideal_box": int_box((562.6, ROW9_BLOCK_ROWS[0], 707.2, ROW9_BLOCK_ROWS[1]),
+                         10.0, 5.0),
+}
 
 
 def _build_chroma_staircase_regions():
     out = []
-    for rid, level, (cx, cy) in _CHROMA_STAIRCASE_RAW:
-        r = level
-        g = 0.0
-        b = level
-        y10, u10, v10 = rgb_norm_to_yuv10(r, g, b)
+    for rid, level, (xl, xr) in _CHROMA_STAIRCASE_RAW:
+        extent = (xl, ROW9_BLOCK_ROWS[0], xr, ROW9_BLOCK_ROWS[1])
+        box = int_box(extent, 9.0, 9.0)
+        y10, u10, v10 = rgb_norm_to_yuv10(level, 0.0, level)
         out.append({
             "id":          rid,
             "level":       float(level),
-            "ideal_rgb":   (r, g, b),
+            "ideal_rgb":   (level, 0.0, level),
             "ideal_yuv10": (y10, u10, v10),
-            "center_xy":   (cx, cy),
+            "extent":      extent,
+            "center_xy":   (box[0] + box[2] // 2, box[1] + box[3] // 2),
             "sample":      {"kind": "center_window",
-                            "size": (28, 18)},
-            "box":         _box_from_center(cx, cy, 28, 18),
+                            "size": (box[2], box[3])},
+            "box":         box,
         })
     return out
 
@@ -504,89 +640,151 @@ CHROMA_STAIRCASE_REGIONS = _build_chroma_staircase_regions()
 # VERTICAL FREQUENCY-RESPONSE BURSTS (cells 4..6, col 1)
 # =====================================================================
 #
-# Slightly-oblique near-horizontal stripe bursts in col 1, rows 4/5/6.
-# The chart labels them "TVL 100", "200", "300" (in cells 3,1 / 5,1 /
-# 6,1 — operator-verified). They probe vertical resolution: scan
-# converters, vertical-aperture enhancers, and deinterlacers all
-# leave fingerprints here.
-#
-# Sample boxes are 28×28 centered in each 60×54 cell, well away from
-# the chart border at col=0.
+# Near-horizontal stripe bursts labelled "TVL 100" (and 200, 300). Each
+# is an N-TVL sinusoid tilted 5.15 degrees, so its vertical component is
+# cos(5.15 deg) of N / (2 * 486) cycles per line. They probe vertical
+# resolution: scan converters, vertical enhancers and deinterlacers.
 
+VERTICAL_BURST_TILT_DEG = -5.15
 _VERTICAL_BURST_RAW = [
-    # (id,               target_tvl, cell_y_top)
-    ("VBURST_100TVL",    100,        162),    # cell (4,1)
-    ("VBURST_200TVL",    200,        216),    # cell (5,1)
-    ("VBURST_300TVL",    300,        270),    # cell (6,1)
+    # (id, TVL, cell row, phase at the first pixel of the extent)
+    ("VBURST_100TVL", 100, 4, -130.0),
+    ("VBURST_200TVL", 200, 5, -76.0),
+    ("VBURST_300TVL", 300, 6, 31.0),
 ]
-
 
 VERTICAL_BURST_REGIONS = [
     {
         "id":             rid,
         "target_tvl":     int(tvl),
-        "freq_cycles_per_row": float(tvl) / 486.0,
-        # Box centered around (cell_x_mid, cell_y_mid) = (29, cell_y_top+27),
-        # 28×28. Use even x for 4:2:2 alignment (chroma not used here, but
-        # for consistency with the other catalogs).
-        "ideal_box":      (16, cell_y_top - 13, 28, 28)
-                          if (cell_y_top - 13) % 1 == 0
-                          else (16, cell_y_top - 13, 28, 28),
-        "stripe_angle_deg": 6.0,   # slight tilt vs horizontal
+        "freq_cycles_per_row": float(tvl) / (2.0 * CHART_HEIGHT_LINES),
+        "extent":         (6.5, grid_y(row - 1) + 3.5, 58.5, grid_y(row) - 3.5),
+        "ideal_box":      (16, int(grid_y(row - 1) + 0.5) + 13, 28, 28),
+        "stripe_angle_deg": VERTICAL_BURST_TILT_DEG,
+        "phase_deg":      phase,
     }
-    for rid, tvl, cell_y_top in _VERTICAL_BURST_RAW
-]
-# TVL (TV-lines) counts each black-or-white line as one line, so a
-# pattern at N TVL has N/2 full black-white cycles spread across the
-# picture height. freq_cycles_per_row = TVL / (2 * 486).
-VERTICAL_BURST_REGIONS = [
-    {
-        "id":             rid,
-        "target_tvl":     int(tvl),
-        "freq_cycles_per_row": float(tvl) / (2.0 * 486.0),
-        "ideal_box":      (16, cell_y_top + 13, 28, 28),
-        "stripe_angle_deg": 6.0,
-    }
-    for rid, tvl, cell_y_top in _VERTICAL_BURST_RAW
+    for rid, tvl, row, phase in _VERTICAL_BURST_RAW
 ]
 
 
 # =====================================================================
-# 2T PULSE-AND-BAR REGIONS (cells 4..6, 12)
+# PLUGE (cells 4..6, col 3)
 # =====================================================================
 #
-# Three pulse-and-bar test cells on the right-hand edge of the chart:
+# Three boxes, each x = 132.0..170.1 and 36 lines tall:
+#   white box: 93.75% field, two black bars, 100% patch between them;
+#   grey box:  35% field;
+#   black box: 7.5% field (NTSC setup level), two white bars, 0% patch.
+# The near-white pair (93.75 / 100) and the near-black pair (7.5 / 0)
+# are the chart's clipping detectors: a pipeline that clips white or
+# black collapses the difference inside the pair.
+
+PLUGE_X = (132.0, 170.1)
+PLUGE_BAR_X = ((137.4, 141.0), (160.7, 164.4))
+PLUGE_INNER_X = (141.0, 160.7)
+PLUGE_LEVELS = {
+    "white_outer": BLACK_Y10 + 0.9375 * Y_RANGE,   # 885.25
+    "white_inner": float(WHITE_Y10),               # 940
+    "grey":        BLACK_Y10 + 0.35 * Y_RANGE,     # 370.6
+    "black_outer": BLACK_Y10 + 0.075 * Y_RANGE,    # 129.7
+    "black_inner": float(BLACK_Y10),               # 64
+}
+
+
+def _pluge_box(row):
+    top = grid_y(row - 1)
+    return (PLUGE_X[0], top + 9.1, PLUGE_X[1], top + 44.9)
+
+
+def _pluge_inner(row):
+    top = grid_y(row - 1)
+    return (PLUGE_INNER_X[0], top + 20.0, PLUGE_INNER_X[1], top + 34.0)
+
+
+def _pluge_regions():
+    out = []
+    for name, row, bar_level in (("white", 4, BLACK_Y10), ("black", 6, WHITE_Y10)):
+        box = _pluge_box(row)
+        inner = _pluge_inner(row)
+        top = grid_y(row - 1)
+        out.append({
+            "id": f"PLUGE_{name.upper()}_OUTER",
+            "extent": box,
+            "expected_y10": PLUGE_LEVELS[f"{name}_outer"],
+            # Two windows, above and below the inner patch, clear of the bars.
+            "sample_boxes": [
+                (144, int(top + 0.5) + 11, 14, 7),
+                (144, int(top + 0.5) + 36, 14, 7),
+            ],
+            "bar_level_y10": float(bar_level),
+        })
+        out.append({
+            "id": f"PLUGE_{name.upper()}_INNER",
+            "extent": inner,
+            "expected_y10": PLUGE_LEVELS[f"{name}_inner"],
+            "sample_boxes": [(144, int(top + 0.5) + 22, 14, 10)],
+        })
+    box = _pluge_box(5)
+    out.append({
+        "id": "PLUGE_GREY",
+        "extent": box,
+        "expected_y10": PLUGE_LEVELS["grey"],
+        "sample_boxes": [(138, int(grid_y(4) + 0.5) + 13, 26, 28)],
+    })
+    return out
+
+
+PLUGE_REGIONS = _pluge_regions()
+
+
+# =====================================================================
+# 2T PULSE-AND-BAR REGIONS (cells 4..6, col 12)
+# =====================================================================
+#
 #   (4,12): narrow white pulse on a black background.
 #   (5,12): narrow black pulse on a white background.
-#   (6,12): narrow white pulse on a 20%-IRE grey background.
+#   (6,12): narrow white pulse on a 20% grey background.
 #
-# Each pulse is a sin²-shaped 2T pulse (~200 ns @ 13.5 MHz NTSC SDI),
-# centered horizontally at x≈686 inside the cell. FWHM ≈ 2.76 px ≈ 2T.
+# Each pulse is a sin^2-shaped 2T pulse (200 ns, FWHM 2.7 px) at
+# x = 685.9. The three backgrounds abut with no grid line between them
+# and run from x = 657.5 to 715.9.
 #
-# These pulses test:
-#   - Transient (high-frequency) response (the FWHM of the pulse tells
-#     you how much the decoder broadens it relative to the chart).
-#   - Ringing / overshoot / undershoot around the pulse (artifacts of
-#     sharpening or peaking circuits).
-#   - Echoes (delayed copies of the pulse from multipath or filter
-#     ringing).
-#   - On the black-background pulse: whether the equipment uses a
-#     "black clipper" that clamps below-pedestal undershoots at Y=64.
-#     SDI rasters legally carry Y10 values in the 1..63 footroom range,
-#     so a properly transparent processor will let ringing fall into
-#     footroom; one with a black clipper will pin everything at 64.
-#
-# The pulse-center x=686 was operator-verified against the snellhd
-# capture (peak Y10≈926, FWHM ≈ 2.76 px, half-amplitude crossings at
-# x≈684.6 and x≈687.3).
+# They test transient response (pulse width), ringing and overshoot,
+# echoes, and, on the black background, whether the equipment clamps
+# undershoots at black ("black clipper").
 
 NTSC_PULSE_2T_FWHM_PX = 2.7  # 200 ns FWHM @ 13.5 MHz
+PULSE_CENTER_X = 685.93
+PULSE_CELL_X = (657.5, 715.9)
 
 _PULSE_RAW = [
-    # (id,           kind,                       cell_y_top, bg_y10,                   peak_y10,    pulse_polarity)
-    ("PULSE_WOB",    "pulse_white_on_black",     162,        BLACK_Y10,                WHITE_Y10,   +1),
-    ("PULSE_BOW",    "pulse_black_on_white",     216,        WHITE_Y10,                BLACK_Y10,   -1),
-    ("PULSE_WOG",    "pulse_white_on_grey",      270,        GRAY_IDEAL_Y10[0],        WHITE_Y10,   +1),
+    # (id,        kind,                   row, bg_y10,            peak_y10,  polarity)
+    ("PULSE_WOB", "pulse_white_on_black", 4,   BLACK_Y10,         WHITE_Y10, +1),
+    ("PULSE_BOW", "pulse_black_on_white", 5,   WHITE_Y10,         BLACK_Y10, -1),
+    ("PULSE_WOG", "pulse_white_on_grey",  6,   GRAY_IDEAL_Y10[0], WHITE_Y10, +1),
+]
+
+PULSE_REGIONS = [
+    {
+        "id":              rid,
+        "kind":            kind,
+        "extent":          (PULSE_CELL_X[0], grid_y(row - 1), PULSE_CELL_X[1], grid_y(row)),
+        "cell_box":        (658, int(grid_y(row - 1) + 0.5), 58, 54),
+        "background_y10":  float(bg),
+        "pulse_peak_y10":  float(peak),
+        "pulse_polarity":  int(pol),
+        "pulse_center_xy": (PULSE_CENTER_X, int(grid_y(row - 1) + 0.5) + 27),
+        "pulse_fwhm_px":   NTSC_PULSE_2T_FWHM_PX,
+        # Sample window: a horizontal strip centred on the pulse, 52 px
+        # wide and 20 lines tall (averaged vertically for noise).
+        "sample_strip":    {
+            "x":      660,
+            "y":      int(grid_y(row - 1) + 0.5) + 17,
+            "width":  52,
+            "height": 20,
+        },
+    }
+    for rid, kind, row, bg, peak, pol in _PULSE_RAW
 ]
 
 
@@ -594,71 +792,43 @@ _PULSE_RAW = [
 # RADIAL WEDGE (cell 8,11) — Siemens-star-style resolution probe
 # =====================================================================
 #
-# A circular pattern of N black/white wedge pairs radiating from the
-# cell center. The cell is 60×54 px and the wedge fills most of it.
-# Operator calibration on the snellhd SDI capture located the wedge
-# center at (627, 404) in chart-spec coords, with the wedge active
-# out to radius ≈ 18 px.
+# 20 black/white spoke pairs around (626.5, 404.5). Like the big circle
+# it is drawn with the 10:11 pixel aspect ratio: 21 lines in vertical
+# radius, 23 px in horizontal radius, with a plain grey hub of about
+# 5 lines radius. Radii below are in LINES; multiply the horizontal
+# offset by NTSC_PAR_X_OVER_Y.
 #
-# The local spatial frequency at radius r is N/(2πr) cycles per pixel.
-# Converting to TV-lines using TVL = N * picture_height / (π * r),
-# the chart's wedge expresses ≈ 495 TVL at r = 5 px (the chart's
-# advertised "up to 450 TVL" maximum), dropping to ≈ 155 TVL at the
-# outer rim. Going inward past r ≈ 5 the wedges become smaller than
-# one pixel of period and any modulation we measure is alias /
-# noise — that radius is the chart's intrinsic detail limit.
+# The local spatial frequency at radius r is N / (2 pi r) cycles per
+# line-height, i.e. TVL = N * picture_height / (pi * r): about 150 TVL at
+# the rim, 310 TVL at r = 10 and the advertised 450 TVL near r = 7.
 
 RADIAL_WEDGE = {
-    "id":             "RADIAL_WEDGE",
-    "cell_box":       (600, 378, 60, 54),     # cell (8,11)
-    "center_xy":      (627, 404),             # operator-derived
-    "inner_radius_px": 2.0,
-    "outer_radius_px": 17.0,
-    "n_wedge_pairs":   20,                    # FFT-derived from real composite
-    # captures (DPS and IQ both show peak_bin=20 consistently across
-    # outer-half radii r=10..17; an earlier value of 16 came from an
-    # aliasing-prone subset of radii).
-    # Sampling box used for cross-color and H/V symmetry (kept as-is
-    # from ARTIFACT_REGIONS so existing measurements continue to work).
-    "sample_box":     (604, 384, 52, 44),
+    "id":              "RADIAL_WEDGE",
+    "cell_box":        (598, 378, 58, 54),     # cell (8,11)
+    "center_xy":       (626.5, 404.5),
+    "inner_radius_px": 5.0,
+    "outer_radius_px": 21.0,
+    "par_x_over_y":    NTSC_PAR_X_OVER_Y,
+    "n_wedge_pairs":   20,
+    "sample_box":      (602, 383, 48, 44),
 }
 
 
-PULSE_REGIONS = [
-    {
-        "id":              rid,
-        "kind":            kind,
-        "cell_box":        (660, cell_y_top, 60, 54),
-        "background_y10":  float(bg),
-        "pulse_peak_y10":  float(peak),
-        "pulse_polarity":  int(pol),
-        # Center y is the middle row of the cell; pulse runs along x.
-        "pulse_center_xy": (686, cell_y_top + 27),
-        "pulse_fwhm_px":   NTSC_PULSE_2T_FWHM_PX,
-        # Sample window: a horizontal strip centered on the pulse,
-        # 60 px wide × 20 px tall (averaged vertically for noise).
-        "sample_strip":    {
-            "x":      660,
-            "y":      cell_y_top + 27 - 10,
-            "width":  60,
-            "height": 20,
-        },
-    }
-    for rid, kind, cell_y_top, bg, peak, pol in _PULSE_RAW
-]
+# =====================================================================
+# MOVING ZONE PLATE (cells 3..7, cols 4..9)
+# =====================================================================
+#
+# A circular Fresnel zone plate (radius 0.15 picture heights, up to
+# 5.5 MHz / 429 TVL) centred at x = 269.4 that travels up and down
+# between about y = 210 and y = 280. The right half of the central area
+# is plain grey.
 
-
-BURST_REGIONS = [
-    {
-        "id":            rid,
-        "kind":          kind,
-        "frequency_MHz": freq,
-        "ideal_box":     box,
-        "sample":        {"kind": "center_window", "size_frac": 0.6},
-        **extras,
-    }
-    for rid, kind, freq, box, extras in _BURST_RAW
-]
+ZONE_PLATE = {
+    "center_x": 269.4,
+    "radius_x_px": 83.0,
+    "radius_y_lines": 73.0,
+    "travel_box": (186, 110, 168, 212),     # x 186..353, y 110..321
+}
 
 
 # =====================================================================
@@ -666,45 +836,47 @@ BURST_REGIONS = [
 # =====================================================================
 #
 # Boxes sampled for hanging-dots / dot-crawl / cross-color / cross-luma /
-# zone-plate-chroma-leak metrics. Coordinates are initial values derived
-# from the chart layout doc; operator calibration via tp_calibrate.py
-# --preset stage3-artifacts can refine on real captures.
-#
-# All boxes use even x and even w to satisfy 4:2:2 alignment (so the U/V
-# half-x crop indices are integers).
+# zone-plate-chroma-leak metrics. All boxes use even x and even w to
+# satisfy 4:2:2 alignment.
+
+
+def _burst_box(rid):
+    for r in BURST_REGIONS:
+        if r["id"] == rid:
+            return r["ideal_box"]
+    raise KeyError(rid)
+
 
 _ARTIFACT_RAW = [
-    # id,                    artifact_kind,             ideal_box
-    # HD strips sit in the grey row-8 cells immediately above row 9's
-    # chroma blocks, avoiding cells (8,2) (burst) and (8,11) (wedge) which
-    # have busy content that would swamp the cross-luma signal.
-    ("HD_RED_TOP",           "hanging_dots",            (550, 427, 46, 5)),
-    ("HD_MAGENTA_TOP",       "hanging_dots",            (10,  427, 46, 5)),
+    # Hanging dots appear on the lines either side of a horizontal edge
+    # between two colours: here the top edge (y = 439.5) of the 100% red
+    # block and of the 100% magenta step.
+    ("HD_RED_TOP",           "hanging_dots",            (572, 436, 126, 8)),
+    ("HD_MAGENTA_TOP",       "hanging_dots",            (114, 436, 40, 8)),
+    # Plain grey cell (2,1) directly below the tartan.
     ("DC_TARTAN_BELOW",      "dot_crawl",               (10,  64,  44,  40)),
-    # XC bursts sample the same boxes the BURST_REGIONS bursts cover so we
-    # have chroma-leak readings on all four row-2 frequency bursts plus
-    # the two highest-frequency wedge probes.
-    ("XC_BURST_3p58",        "cross_color",             (76,  67,  28,  28)),
-    ("XC_BURST_4p43",        "cross_color",             (616, 67,  28,  28)),
-    ("XC_BURST_300TVL",      "cross_color",             (256, 67,  28,  28)),
-    ("XC_BURST_400TVL",      "cross_color",             (436, 67,  28,  28)),
-    ("XC_WEDGE_2p0MHz",      "cross_color",             (556, 121, 28,  28)),
-    ("XC_WEDGE_2p5MHz",      "cross_color",             (556, 148, 28,  28)),
-    ("XC_WEDGE_3MHz",        "cross_color",             (556, 175, 28,  28)),
-    ("XC_WEDGE_3p5MHz",      "cross_color",             (556, 202, 28,  28)),
-    ("XC_WEDGE_4MHz",        "cross_color",             (556, 229, 28,  28)),
-    ("XC_WEDGE_4p5MHz",      "cross_color",             (556, 256, 28,  28)),
-    ("XC_WEDGE_5MHz",        "cross_color",             (556, 283, 28,  28)),
-    ("XL_RED_INTERIOR",      "cross_luma",              (600, 445, 60,  30)),
-    ("XL_MAGENTA_INTERIOR",  "cross_luma",              (130, 445, 40,  30)),
-    ("ZP_CHROMA_LEAK",       "zone_plate_chroma_leak",  (180, 108, 360, 216)),
-    # Radial wedge in cell (8,11). Designed to expose decoder cross-color
-    # (the wedge is black/white only, so any chroma is decoder-induced)
-    # and horizontal/vertical enhancement asymmetry (a decoder that
-    # sharpens H more than V, or vice versa, shows different luma
-    # modulation along H vs V cross-sections through the wedge centre).
-    ("XC_RADIAL_WEDGE",      "cross_color",             (604, 384, 52, 44)),
-    ("WEDGE_HV_SYMMETRY",    "wedge_hv_symmetry",       (604, 384, 52, 44)),
+    # Cross-colour: luma-only patterns, so any chroma is decoder-made.
+    ("XC_BURST_3p58",        "cross_color",             _burst_box("BURST_3p58")),
+    ("XC_BURST_4p43",        "cross_color",             _burst_box("BURST_4p43")),
+    ("XC_BURST_300TVL",      "cross_color",             _burst_box("BURST_300TVL_DIAG")),
+    ("XC_BURST_400TVL",      "cross_color",             _burst_box("BURST_400TVL_DIAG")),
+    ("XC_BURST_300TVL_V",    "cross_color",             _burst_box("BURST_300TVL_V")),
+    ("XC_BURST_400TVL_V",    "cross_color",             _burst_box("BURST_400TVL_V")),
+    ("XC_WEDGE_2p0MHz",      "cross_color",             _burst_box("WEDGE_2p0MHz")),
+    ("XC_WEDGE_2p5MHz",      "cross_color",             _burst_box("WEDGE_2p5MHz")),
+    ("XC_WEDGE_3MHz",        "cross_color",             _burst_box("WEDGE_3MHz")),
+    ("XC_WEDGE_3p5MHz",      "cross_color",             _burst_box("WEDGE_3p5MHz")),
+    ("XC_WEDGE_4MHz",        "cross_color",             _burst_box("WEDGE_4MHz")),
+    ("XC_WEDGE_4p5MHz",      "cross_color",             _burst_box("WEDGE_4p5MHz")),
+    ("XC_WEDGE_5MHz",        "cross_color",             _burst_box("WEDGE_5MHz")),
+    # Cross-luma inside flat saturated colour.
+    ("XL_RED_INTERIOR",      "cross_luma",              (600, 445, 60,  28)),
+    ("XL_MAGENTA_INTERIOR",  "cross_luma",              (116, 445, 38,  28)),
+    ("ZP_CHROMA_LEAK",       "zone_plate_chroma_leak",  ZONE_PLATE["travel_box"]),
+    # Radial wedge: black/white only, so any chroma is decoder-induced;
+    # and H against V modulation shows asymmetric enhancement.
+    ("XC_RADIAL_WEDGE",      "cross_color",             RADIAL_WEDGE["sample_box"]),
+    ("WEDGE_HV_SYMMETRY",    "wedge_hv_symmetry",       RADIAL_WEDGE["sample_box"]),
 ]
 
 ARTIFACT_REGIONS = [

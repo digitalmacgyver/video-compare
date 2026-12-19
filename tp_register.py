@@ -30,10 +30,13 @@ def _grid_intersection_impl(Y, ideal_x, ideal_y, search_window_px):
     """
     h, w = Y.shape
     half = search_window_px // 2
-    x0 = max(0, ideal_x - half)
-    y0 = max(0, ideal_y - half)
-    x1 = min(w, ideal_x + half)
-    y1 = min(h, ideal_y + half)
+    # Chart coordinates are sub-pixel; the search window is whole pixels.
+    ix = int(round(ideal_x))
+    iy = int(round(ideal_y))
+    x0 = max(0, ix - half)
+    y0 = max(0, iy - half)
+    x1 = min(w, ix + half)
+    y1 = min(h, iy + half)
     win = Y[y0:y1, x0:x1].astype(np.float32)
     if win.size == 0:
         return None
@@ -251,15 +254,17 @@ _RC_TEMPLATE_CACHE = None
 
 def _build_registration_cross_template():
     """Build a 24x24 template matching tp_chart.REGISTRATION_CROSS: black box
-    with centered white + (3 px arm thickness, 17 px arm length)."""
+    with centered white + (3 px arm thickness; the vertical arm is 17 lines
+    long, the horizontal arm 21 px)."""
     rc = tp_chart.REGISTRATION_CROSS
     size = rc["box_size_px"]
     t = np.full((size, size), 0, dtype=np.float32)  # black box
     half = size // 2
-    half_len = rc["ideal_arm_len_px"] // 2
+    half_v = rc["ideal_arm_len_px"] // 2
+    half_h = rc.get("ideal_arm_len_h_px", rc["ideal_arm_len_px"]) // 2
     half_th = rc["ideal_arm_thickness_px"] // 2
-    t[half - half_th:half + half_th + 1, half - half_len:half + half_len + 1] = 255.0
-    t[half - half_len:half + half_len + 1, half - half_th:half + half_th + 1] = 255.0
+    t[half - half_th:half + half_th + 1, half - half_h:half + half_h + 1] = 255.0
+    t[half - half_v:half + half_v + 1, half - half_th:half + half_th + 1] = 255.0
     return t
 
 
@@ -776,7 +781,13 @@ def _derive_geometry(fiducials, M, width, height):
                tp_chart.REGISTRATION_CROSS["ideal_y"])
         derived["cross_offset_from_ideal"] = [rc["x"] - ideal_cx,
                                               rc["y"] - ideal_cy]
-        h_arm = rc["h_arm_len_px"]; v_arm = rc["v_arm_len_px"]
+        # Each arm relative to its own chart length (the arms differ: 21 px
+        # horizontal, 17 lines vertical), so 1.0 means both are reproduced
+        # equally.
+        _rc = tp_chart.REGISTRATION_CROSS
+        h_arm = rc["h_arm_len_px"] / float(_rc.get("ideal_arm_len_h_px",
+                                                   _rc["ideal_arm_len_px"]))
+        v_arm = rc["v_arm_len_px"] / float(_rc["ideal_arm_len_px"])
         if max(h_arm, v_arm) > 0:
             derived["aperture_symmetry"] = float(min(h_arm, v_arm) / max(h_arm, v_arm))
         else:

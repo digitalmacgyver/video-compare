@@ -119,8 +119,11 @@ convention), so it is padded 2 lines out of place. Published conventions are 4/2
 odd vertical shift also swaps field parity, which is worth reporting.
 
 **The DVD variant differs in content**, not only in arrow polarity: it reads "525 D1", has
-white arrows on black boxes, carries extra vertical bursts in cells (2,4) and (2,9), has a
-slightly different horizontal pitch (59.21 px) and no composite artifacts at all.
+white arrows on black boxes, has a slightly different horizontal pitch (59.21 px) and no
+composite artifacts at all. (An earlier draft of this review said it also carried extra
+vertical bursts in cells (2,4) and (2,9). That was wrong: those are the chart's 300 and
+400 TVL bursts, present in every variant, and were simply missing from our catalog. See
+the audit in `docs/sw2_chart_layout.md`.)
 
 ### 3.2 Sampling
 

@@ -41,7 +41,7 @@ def test_synthesize_chroma_centred_off_color_regions():
 def test_synthesize_grid_intersections_dark():
     Y, U, V = tp_synthesize.synthesize(720, 486)
     for lm in tp_chart.GRID_LANDMARKS:
-        x, y = lm["ideal_x"], lm["ideal_y"]
+        x, y = int(round(lm["ideal_x"])), int(lm["ideal_y"] + 0.5)
         # The 3x3 patch around a landmark should contain dark pixels
         patch = Y[y - 1:y + 2, x - 1:x + 2]
         assert int(patch.min()) < 100, (
@@ -239,7 +239,99 @@ def test_synthesized_bursts_have_expected_modulation():
         x, y, w, h = r["ideal_box"]
         win = Y[y:y + h, x:x + w].astype(np.float32)
         amp = float(win.max() - win.min())
-        assert amp > 600, f"{r['id']}: amp={amp:.0f}, want >600"
+        # Luma bursts are full black-to-white sinusoids. The colour bursts
+        # alternate two 75% colours, whose luma differs by far less
+        # (red/cyan 262 codes, blue/yellow 507).
+        want = 200 if r["kind"] == "chroma_burst" else 600
+        assert amp > want, f"{r['id']}: amp={amp:.0f}, want >{want}"
+
+
+def test_synth_grid_lines_at_subpixel_positions():
+    Y, _, _ = tp_synthesize.synthesize(720, 486)
+    # Vertical line 2 (x = 121.31), on a row where neither the big circle
+    # nor the PLUGE box comes within the window.
+    xs = np.arange(112, 130)
+    dip = 502.0 - Y[300, 112:130].astype(float)
+    centroid = float((dip * xs).sum() / dip.sum())
+    assert abs(centroid - tp_chart.grid_x(2)) < 0.1, centroid
+    # Horizontal line 1 occupies rows 53 and 54 only.
+    col = Y[50:58, 150]
+    assert list(col < 100) == [False, False, False, True, True, False, False, False]
+    # No vertical line 5 inside the merged zone-plate area.
+    assert abs(float(Y[243, 290:310].mean()) - 502) < 1
+
+
+def test_synth_blanking_outside_chart():
+    Y, _, _ = tp_synthesize.synthesize(720, 486)
+    assert (Y[100:400, 0:2] < 100).all()
+    assert (Y[100:400, 718:720] < 100).all()
+
+
+def test_synth_right_set_matches_left():
+    Y, U, V = tp_synthesize.synthesize(720, 486)
+
+    def mean(r):
+        x, y, w, h = r["ideal_box"]
+        return (float(Y[y:y + h, x:x + w].mean()),
+                float(U[y:y + h, x // 2:(x + w) // 2].mean()),
+                float(V[y:y + h, x // 2:(x + w) // 2].mean()))
+
+    left = {r["id"]: r for r in tp_chart.TARTAN_REGIONS + tp_chart.GRAY_REGIONS}
+    for r in tp_chart.TARTAN_REGIONS_RIGHT + tp_chart.GRAY_REGIONS_RIGHT:
+        got = mean(r)
+        e = r["expected"]
+        for g, want in zip(got, (e["y10"], e["u10"], e["v10"])):
+            assert abs(g - want) <= 0.5, (r["id"], got)
+        assert mean(left[tp_chart.RIGHT_SET_TWIN[r["id"]]]) == got, r["id"]
+
+
+def test_synth_pluge_levels():
+    Y, _, _ = tp_synthesize.synthesize(720, 486)
+    for r in tp_chart.PLUGE_REGIONS:
+        for (x, y, w, h) in r["sample_boxes"]:
+            win = Y[y:y + h, x:x + w].astype(float)
+            assert abs(win.mean() - r["expected_y10"]) <= 0.5, (r["id"], win.mean())
+            assert win.max() - win.min() == 0, r["id"]
+    # The bars beside the inner white patch are black.
+    assert Y[189, 139] < 100 and Y[189, 162] < 100
+    assert Y[297, 139] > 900 and Y[297, 162] > 900
+
+
+def test_synth_wedge_frequency_and_shape():
+    Y, _, _ = tp_synthesize.synthesize(720, 486)
+    xc = tp_chart.WEDGE_CENTER_X
+    for row in (150, 200, 250, 300, 345):
+        f = tp_chart.wedge_column_freq_at_y(row)
+        half = tp_chart.wedge_half_width_at_y(row)
+        x0 = int(np.ceil(xc - half)) + 1
+        x1 = int(np.floor(xc + half)) - 1
+        xs = np.arange(x0, x1 + 1, dtype=float)
+        seg = Y[row, x0:x1 + 1].astype(float) - 502.0
+        # Least-squares amplitude at the catalog frequency: full scale.
+        c = np.cos(2 * np.pi * f / 13.5 * (xs - xc))
+        sn = np.sin(2 * np.pi * f / 13.5 * (xs - xc))
+        A = np.stack([c, sn], axis=1)
+        a, b = np.linalg.lstsq(A, seg, rcond=None)[0]
+        assert abs(a - 438.0) < 3.0, (row, a)       # white at the centre
+        assert abs(b) < 3.0, (row, b)
+        # Plain grey outside the fan.
+        assert abs(float(Y[row, int(xc - half) - 4]) - 502) < 1
+    # Nothing above the first row or below the last.
+    assert abs(float(Y[tp_chart.WEDGE_FIRST_ROW - 2, 567]) - 502) < 1
+    assert abs(float(Y[tp_chart.WEDGE_LAST_ROW + 3, 567]) - 502) < 1
+
+
+def test_synth_fixed_bursts_have_catalog_frequency():
+    Y, _, _ = tp_synthesize.synthesize(720, 486)
+    for r in tp_chart.BURST_REGIONS:
+        if r["kind"] != "burst_vertical":
+            continue
+        x, y, w, h = r["ideal_box"]
+        row = Y[y + h // 2, x:x + w].astype(float)
+        row -= row.mean()
+        spec = np.abs(np.fft.rfft(row * np.hanning(w), 4096))
+        f = np.fft.rfftfreq(4096, 1 / 13.5)[int(np.argmax(spec))]
+        assert abs(f - r["frequency_MHz"]) < 0.03, (r["id"], f)
 
 
 import tempfile
@@ -262,6 +354,12 @@ TESTS_NO_TMPDIR = [
     test_synthesized_bursts_have_expected_modulation,
     test_synthesized_red_block_is_saturated,
     test_synthesized_magenta_steps_monotonic,
+    test_synth_grid_lines_at_subpixel_positions,
+    test_synth_blanking_outside_chart,
+    test_synth_right_set_matches_left,
+    test_synth_pluge_levels,
+    test_synth_wedge_frequency_and_shape,
+    test_synth_fixed_bursts_have_catalog_frequency,
 ]
 TESTS_TMPDIR = [
     test_cli_writes_png,

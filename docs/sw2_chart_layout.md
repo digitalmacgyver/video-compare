@@ -106,11 +106,11 @@ pass a `--variant dvd` flag (to be added).
 | (2,1) | Empty (grey + grid only) |
 | (2,2) | Vertical-frequency burst pattern (labeled "3.58" in (3,2) below) |
 | (2,3) | Plain grey + grid + **big circle outline** passes through |
-| (2,4) | Plain grey + grid (circle outline briefly skipped here — see "Big circle skips" below) |
+| (2,4) | Vertical-stripe burst at 300 TVL (3.78 MHz); the big circle outline is skipped here |
 | (2,5) | Diagonal-frequency burst pattern (labeled "300" in (1,5) above) |
 | (2,6) & (2,7) | "SW2" + "NTSC" identification text; SW2 sits on a white background block |
 | (2,8) | Diagonal-frequency burst pattern (labeled "400" in (1,8) above) |
-| (2,9) | Plain grey + grid (circle outline skipped here) |
+| (2,9) | Vertical-stripe burst at 400 TVL (5.04 MHz); the big circle outline is skipped here |
 | (2,10) | Plain grey + grid + circle outline |
 | (2,11) | Vertical-frequency burst pattern (labeled "4.43" in (3,11) below) |
 | (2,12) | Empty (grey + grid only) |
@@ -275,7 +275,7 @@ outline, provided the intersection is ≥ 30 px from the circle ring at radius
 By the row-by-row table above, the cells that contain only grey + grid (no
 text, burst, or other feature) are:
 
-**Pure-grey cells:** (2,1), (2,4), (2,9), (2,12), (3,12), (7,1) (presumed),
+**Pure-grey cells:** (2,1), (2,12), (3,12), (7,1) (presumed),
 (7,4) – (7,9) (presumed), (7,12) (presumed), (8,1) (presumed), (8,9), (8,12) (presumed), (9,4), (9,9).
 
 **Cells with only the circle outline (otherwise pure grey):** (2,3), (2,10),
@@ -310,6 +310,88 @@ Two additional points to verify:
    Wedge" (per ref: "spatial frequencies up to 450 tvl") or part of the
    "Chroma Frequency Response" section. The ref doc isn't precise about
    placement, so a label here is best-guess.
+
+## Measured geometry (audit of 2026-12-18)
+
+This section supersedes the nominal 60 x 54 px cell geometry used in the
+row-by-row description above wherever the two differ. Everything here was
+measured on the SDI reference captures (`snellhd`, `snellld`, `iq`; they
+agree to 0.1 px) and is what `tp_chart.py` now encodes. Coordinates are
+pixel-centre positions in a nominal 720x486 capture.
+
+### Grid
+
+| Quantity | Value |
+|---|---|
+| Vertical grid lines | x = 2.37 + 59.47 k, k = 0..12 (61.84, 121.31, 180.78 ... 656.54, 716.01) |
+| Horizontal grid lines | y = 54 j - 0.5, j = 0..9; each line is the two rows 54j-1 and 54j |
+| Chart width | 713.64 px = 52.86 us; chart height 486 lines |
+| Blanking in the reference captures | 2 px left, 3 px right, 1 line top and bottom |
+| TV lines per MHz | 79.3 (2 x 52.86 us x 3/4) |
+
+- The digitally stored chart ("525 D1", the DVD version) has a pitch of
+  59.21 px. The analogue rendering is 0.44% wider, so every frequency on an
+  analogue capture reads 0.44% lower than on the digital one.
+- Merged cells have no interior grid lines: (1,1)-(1,3), (1,10)-(1,12),
+  (2,6)-(2,7), the central area (3,4)-(7,9), the banner (8,4)-(8,9),
+  (9,1)-(9,3), (9,6)-(9,7), (9,10)-(9,12), and the three pulse cells
+  (4,12)-(6,12) have no horizontal lines between them.
+
+### Feature positions
+
+| Feature | Measured extent | Notes |
+|---|---|---|
+| Tartan, left set | x 2.4..121.3 in four 29.7 px patches; top row rows 1..18, bottom row rows 19..38 | YEL CYN BLU RED / MAG GRN RED CYN |
+| Gray steps, left set | same x; rows 39..48 | 20, 40, 60, 80% |
+| Tartan and gray, right set | x 597.1..716.0, same rows | RED GRN BLU CYN / GRN MAG YEL MAG / 80, 60, 40, 20% |
+| Interlace box (1,3) | x 130.8..170.2, y 23.3..48.6 | black, thin oblique white line |
+| Registration cross (1,10) | box x 547.2..587.6, y 23.5..48.5; centre (567.7, 36.0) | horizontal arm 21 px, vertical arm 17 lines, 3 px thick |
+| Boundary arrows | on grid lines 3 and 9 (x 180.8, 537.6); base 18 px wide at rows 16 and 469 | narrow 1 px per line; tips cut by the picture edge |
+| Big circle | centre (359.2, 243.2); semi-axes 266.1 px by 241.9 lines | 10:11 pixel aspect ratio |
+| Row-2 bursts | rows 58..103 | see frequencies below |
+| Vertical bursts (4..6,1) | x 7..58; rows 165..212, 219..266, 273..319 | tilted 5.15 degrees |
+| PLUGE (4..6,3) | x 132.0..170.1; rows 170.6..206.4, 224.6..260.4, 278.6..314.4 | bars at x 137.4..141.0 and 160.7..164.4; inner patch x 141.0..160.7, 14 lines tall |
+| Frequency wedge (col 10) | centre x 567.1; rows 135..351 | fan of 5 cycles, white centre stripe; not interrupted by the grid lines it crosses |
+| Pulse cells (4..6,12) | x 657.5..715.9; rows 162..215, 216..269, 270..323 | pulse centre x 685.93, FWHM 2.7 px |
+| Radial wedge (8,11) | centre (626.5, 404.5); 21 lines by 23 px radius; hub about 5 lines | 20 spoke pairs |
+| Magenta staircase (9,1)-(9,3) | x 11.4..59.5..107.7..161.1; rows 440..477 | 33, 66, 100% |
+| Colour bursts (9,5)-(9,8) | x 254.6..288.4, 328.3..394.5, 427.8..469.4; rows 437..459 | the labels sit below, rows 465..480 |
+| Red block (9,10)-(9,12) | x 562.6..707.2; rows 440..477 | 100% red |
+| Moving zone plate | disc centred at x 269.4, 83 px by 73 lines radius | travels vertically, centre y about 210..280; right half of the area is plain grey |
+
+### Frequencies
+
+In MHz as present in an analogue capture (13.5 MHz sampling).
+
+| Label | Measured | Explanation |
+|---|---|---|
+| 3.58 | 3.564 | 3.580 on the digital chart, less 0.44% |
+| 300 (vertical stripes, cell 2,4) | 3.783 | 300 TVL |
+| 400 (vertical stripes, cell 2,9) | 5.045 | 400 TVL |
+| 300 diagonal | 2.675 horizontal, 0.2183 cycles/line | 300 TVL along the normal, at 45 degrees on the displayed picture |
+| 400 diagonal | 3.567 horizontal, 0.2910 cycles/line | 400 TVL; the horizontal component sits on the colour subcarrier |
+| 4.43 | 4.358 | the NTSC chart is the PAL chart stretched to the longer line (x 702/711), then less 0.44% |
+| 4.28 | 4.213 | as above |
+| Wedge | 1.49 at row 135, rising 0.0183 MHz per row to 5.44 at row 351 | 1.5 to 5.5 MHz on the digital chart; 3, 4 and 5 MHz fall at rows 217.6, 272.3, 326.9, just below the grid lines that serve as their tick marks |
+| TVL 100 / 200 / 300 | 0.1024, 0.2047, 0.3071 cycles/line vertical | N / 972 along the normal, tilted 5.15 degrees |
+| 1.0 / 0.5 / 1.5 | 0.996, 0.498, 1.494 | 75% red/cyan, blue/yellow, red/cyan |
+
+### What the audit corrected
+
+- Cells (2,4) and (2,9) hold the 300 and 400 TVL vertical-stripe bursts.
+  They were described as plain grey and were missing from the catalog.
+- The frequency wedge was catalogued half a cell too high (rows 108..324).
+- The colour-burst boxes were centred 10 lines too low, half over the
+  printed labels.
+- The magenta 100% box and the cross-luma box beside it ran past the
+  right-hand end of the magenta bar.
+- The hanging-dot strips sat on the grid line at rows 431..432, not on
+  the colour edge at y = 439.5.
+- The gray-step windows were centred 2.5 lines below the strip's centre.
+- The zone-plate box covered the whole central area, half of which is
+  plain grey.
+- Grid landmarks L1, L3 (a burst inside the search window) and L15, L16
+  (the big circle's arc inside it) were removed.
 
 ## Updating this document
 

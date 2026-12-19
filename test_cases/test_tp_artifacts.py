@@ -77,7 +77,7 @@ def test_wedge_hv_symmetry_detects_h_only_pattern():
     region and confirm the detector reports hv_ratio >> 1."""
     Y, U, V = tp_synthesize.synthesize(720, 486)
     # Vertical stripes at 3 px period across the wedge box.
-    x, y, w, h = (604, 384, 52, 44)
+    x, y, w, h = tp_chart.RADIAL_WEDGE["sample_box"]
     cols = np.arange(w)
     pattern = np.where(cols % 4 < 2, 64, 940).astype(np.uint16)
     Y[y:y + h, x:x + w] = pattern[None, :]

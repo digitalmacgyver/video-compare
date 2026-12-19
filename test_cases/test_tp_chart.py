@@ -12,7 +12,7 @@ def approx(actual, expected, tol):
 
 
 def test_constants_exist():
-    assert tp_chart.TP_CHART_VERSION == 1
+    assert tp_chart.TP_CHART_VERSION == 2
     assert tp_chart.BLACK_Y10 == 64
     assert tp_chart.WHITE_Y10 == 940
     assert tp_chart.CHROMA_CENTER == 512
@@ -88,7 +88,13 @@ def test_tartan_region_record_shape():
         assert 0 <= y and y + h <= 486
         assert "expected" in r
         assert "y10" in r["expected"] and "u10" in r["expected"] and "v10" in r["expected"]
-        assert r["sample"] == {"kind": "center_window", "size_frac": 0.2}
+        # The measured window is the whole ideal_box, which lies inside
+        # the patch with a margin for chroma transitions.
+        assert r["sample"] == {"kind": "center_window", "size_frac": 1.0}
+        xl, yt, xr, yb = r["extent"]
+        assert x - xl >= 5 and xr - (x + w - 1) >= 5, r["id"]
+        assert y - yt >= 3 and yb - (y + h - 1) >= 3, r["id"]
+        assert w >= 14 and h >= 10, r["id"]
 
 
 def test_tartan_75_yellow_expected():
@@ -108,17 +114,57 @@ def test_gray_regions():
         assert approx(r["expected"]["y10"], expected_y, 0.05)
         assert r["expected"]["u10"] == 512
         assert r["expected"]["v10"] == 512
-        assert r["sample"] == {"kind": "center_window", "size_frac": 0.2}
+        assert r["sample"] == {"kind": "center_window", "size_frac": 1.0}
+        # The strip is rows 39..48; the window keeps 2 lines clear of the
+        # tartan row above and the grey below.
+        x, y, w, h = r["ideal_box"]
+        assert y >= 41 and y + h - 1 <= 46, r["id"]
+        assert w >= 16
+
+
+def test_grid_model_matches_measured_lines():
+    # Vertical lines measured on the reference captures.
+    for k, x in ((1, 61.84), (2, 121.26), (3, 180.69), (9, 537.57),
+                 (10, 597.08), (11, 656.54)):
+        assert approx(tp_chart.grid_x(k), x, 0.15), (k, tp_chart.grid_x(k))
+    # Horizontal lines sit at 54j - 0.5 (rows 54j-1 and 54j).
+    for j in range(10):
+        assert tp_chart.grid_y(j) == 54 * j - 0.5
+    assert approx(tp_chart.CHART_WIDTH_PX, 713.64, 0.01)
+    # The chart's own 300 / 400 TVL bursts measure 3.783 / 5.042 MHz.
+    assert approx(300 / tp_chart.TVL_PER_MHZ, 3.783, 0.01)
+    assert approx(400 / tp_chart.TVL_PER_MHZ, 5.042, 0.01)
+
+
+def test_cell_rect_and_int_box():
+    xl, yt, xr, yb = tp_chart.cell_rect(2, 2)
+    assert approx(xl, 61.84, 0.01) and approx(xr, 121.31, 0.01)
+    assert yt == 53.5 and yb == 107.5
+    x, y, w, h = tp_chart.int_box((2.37, 0.5, 32.1, 18.5), 6.0, 3.0)
+    assert x % 2 == 0 and w % 2 == 0
+    assert x >= 9 and x + w - 1 <= 26
+    assert y == 4 and y + h - 1 == 15
+
+
+def test_right_hand_tartan_and_gray_set():
+    ids = [r["id"] for r in tp_chart.TARTAN_REGIONS_RIGHT]
+    assert ids == ["R_RED", "R_GRN", "R_BLU", "R_CYN",
+                   "R_GRN2", "R_MAG", "R_YEL", "R_MAG2"]
+    assert [r["id"] for r in tp_chart.GRAY_REGIONS_RIGHT] == \
+        ["R_G4", "R_G3", "R_G2", "R_G1"]
+    left = {r["id"]: r for r in tp_chart.TARTAN_REGIONS + tp_chart.GRAY_REGIONS}
+    for r in tp_chart.TARTAN_REGIONS_RIGHT + tp_chart.GRAY_REGIONS_RIGHT:
+        twin = left[tp_chart.RIGHT_SET_TWIN[r["id"]]]
+        assert r["expected"] == twin["expected"], r["id"]
+        x, y, w, h = r["ideal_box"]
+        assert x >= 598 and x + w <= 716, r["id"]
 
 
 def test_grid_landmarks():
     lms = tp_chart.GRID_LANDMARKS
-    # Refreshed May 2026 against operator chart-layout review: 11 anchors at
-    # intersections clear of the moving zone plate, the SW2/NTSC merged-text
-    # box, and the chart features that would confound projection-detection.
-    assert len(lms) == 11, f"expected 11 anchors, got {len(lms)}"
-    expected_ids = ["L1", "L3", "L4", "L7", "L9", "L10", "L12",
-                    "L13", "L14", "L15", "L16"]
+    # Intersections clear of the moving zone plate, the row-2 bursts, the
+    # big circle's arc and the merged text boxes.
+    expected_ids = ["L4", "L7", "L9", "L10", "L12", "L13", "L14"]
     assert [lm["id"] for lm in lms] == expected_ids
     for lm in lms:
         assert lm["kind"] == "grid_intersection"
@@ -128,20 +174,13 @@ def test_grid_landmarks():
 
 
 def test_grid_landmark_distribution():
-    # All anchors avoid: tartan/gray strip (upper-left), zone-plate reserved
-    # area (cells (3,4)-(6,9) i.e. x in [180,540], y in [108,324]), chart
-    # border, S&W banner. Some anchors sit on the zone-plate boundary at
-    # x=180 or x=540 -- still safe because the search window (24 px) reaches
-    # only 12 px into adjacent cells, and the actual moving pattern stays
-    # well inside its container.
     for lm in tp_chart.GRID_LANDMARKS:
         assert 54 <= lm["ideal_y"] <= 432, lm
         assert 60 <= lm["ideal_x"] <= 660, lm
-    # Distinct y-rows present (sorted).
     ys = sorted({lm["ideal_y"] for lm in tp_chart.GRID_LANDMARKS})
-    assert ys == [54, 108, 162, 216, 270, 378], ys
+    assert ys == [161.5, 215.5, 269.5, 377.5], ys
     xs = sorted({lm["ideal_x"] for lm in tp_chart.GRID_LANDMARKS})
-    assert xs == [180, 240, 480, 540], xs
+    assert xs == [180.78, 537.6], xs
 
 
 def test_ideal_picture_box():
@@ -150,6 +189,8 @@ def test_ideal_picture_box():
     corners = tp_chart.IDEAL_PICTURE_BOX_CORNERS
     # TL, TR, BL, BR
     assert corners == [(0, 0), (719, 0), (0, 485), (719, 485)]
+    cb = tp_chart.CHART_BOX
+    assert approx(cb["left"], 2.37, 0.01) and approx(cb["right"], 716.01, 0.01)
 
 
 def test_boundary_triangles_catalog():
@@ -169,30 +210,31 @@ def test_boundary_triangles_catalog():
         bc2 = t["ideal_back_corner_2"]
         # back_midpoint is the midpoint of the two back corners.
         assert bm == ((bc1[0] + bc2[0]) / 2, (bc1[1] + bc2[1]) / 2)
-        # apex sits 15 px from back_midpoint in the orientation direction
-        # (operator-calibrated; was 27 before chart-layout review).
+        # The arrows sit on grid lines 3 and 9.
+        assert bm[0] in (181, 538)
+        # apex sits 16 lines from back_midpoint, on the picture edge.
         if t["orientation"] == "apex_up":
-            assert t["ideal_apex"] == (bm[0], bm[1] - 15)
+            assert t["ideal_apex"] == (bm[0], 0)
         elif t["orientation"] == "apex_down":
-            assert t["ideal_apex"] == (bm[0], bm[1] + 15)
+            assert t["ideal_apex"] == (bm[0], 485)
 
 
 def test_boundary_triangles_back_corner_spacing():
-    # 16 px base across the back edge (operator-calibrated; was 20).
+    # 18 px base across the back edge (measured on the reference captures).
     for t in tp_chart.BOUNDARY_TRIANGLES:
         bc1, bc2 = t["ideal_back_corner_1"], t["ideal_back_corner_2"]
         spacing = ((bc1[0] - bc2[0]) ** 2 + (bc1[1] - bc2[1]) ** 2) ** 0.5
-        assert abs(spacing - 16.0) < 0.5
+        assert abs(spacing - 18.0) < 0.5
 
 
 def test_registration_cross_catalog():
     rc = tp_chart.REGISTRATION_CROSS
     assert rc["id"] == "RC"
     assert rc["kind"] == "registration_cross"
-    # Cross is in the upper-right composite (operator-calibrated to (568, 36)).
     assert rc["ideal_x"] == 568
     assert rc["ideal_y"] == 36
     assert rc["ideal_arm_len_px"] == 17
+    assert rc["ideal_arm_len_h_px"] == 21
     assert rc["ideal_arm_thickness_px"] == 3
     assert rc["box_size_px"] == 24
     assert rc["search_window_px"] >= 32
@@ -204,11 +246,8 @@ def test_black_circle_catalog():
     assert bc["kind"] == "black_circle"
     assert bc["ideal_cx"] == 359
     assert bc["ideal_cy"] == 243
-    # Chart-spec literal — diameter = picture_height = 486, radius = 243.
-    # Real captures are elliptical (rx ≈ 266, ry ≈ 242) due to NTSC 10:11
-    # PAR; the detector's circular annulus catches the y-axis side of
-    # the ring and reports biased rx/ry. PAR-aware ellipse fit is future work.
-    assert bc["expected_radius_px"] == 243
+    # Measured: vertical semi-axis 242 lines, horizontal 266 px (10:11 PAR).
+    assert bc["expected_radius_px"] == 242
     assert bc["ring_thickness_px"] == 3
     assert bc["search_band_px"] >= 10
 
@@ -216,6 +255,7 @@ def test_black_circle_catalog():
 def test_burst_regions_catalog():
     ids = [r["id"] for r in tp_chart.BURST_REGIONS]
     expected = {"BURST_3p58", "BURST_4p43", "BURST_4p286_SECAM",
+                "BURST_300TVL_V", "BURST_400TVL_V",
                 "BURST_300TVL_DIAG", "BURST_400TVL_DIAG",
                 "WEDGE_2p0MHz", "WEDGE_2p5MHz", "WEDGE_3MHz",
                 "WEDGE_3p5MHz", "WEDGE_4MHz", "WEDGE_4p5MHz",
@@ -237,6 +277,92 @@ def test_burst_regions_catalog():
         assert w % 2 == 0
         if r["kind"] == "burst_diagonal":
             assert "stripe_angle_deg" in r
+            assert "fy_cycles_per_line" in r
+        if "extent" in r:
+            xl, yt, xr, yb = r["extent"]
+            assert xl <= x and x + w - 1 <= xr, r["id"]
+            assert yt <= y and y + h - 1 <= yb, r["id"]
+
+
+def test_burst_frequencies_are_as_captured():
+    f = {r["id"]: r for r in tp_chart.BURST_REGIONS}
+    # Measured on the reference captures (MHz at 13.5 MHz sampling).
+    assert approx(f["BURST_3p58"]["frequency_MHz"], 3.566, 0.01)
+    assert approx(f["BURST_300TVL_V"]["frequency_MHz"], 3.783, 0.01)
+    assert approx(f["BURST_400TVL_V"]["frequency_MHz"], 5.042, 0.01)
+    assert approx(f["BURST_4p43"]["frequency_MHz"], 4.359, 0.01)
+    assert approx(f["BURST_4p286_SECAM"]["frequency_MHz"], 4.215, 0.01)
+    # 400 TVL diagonal: horizontal component at the colour subcarrier.
+    d = f["BURST_400TVL_DIAG"]
+    assert approx(d["frequency_MHz"], 3.566, 0.01)
+    assert approx(d["fy_cycles_per_line"], 0.2910, 0.001)
+    d = f["BURST_300TVL_DIAG"]
+    assert approx(d["frequency_MHz"], 2.675, 0.01)
+    assert approx(d["fy_cycles_per_line"], -0.2183, 0.001)
+
+
+def test_wedge_geometry():
+    # 1.5 MHz at the top of the fan, 5.5 at its tip (as captured: 0.44%
+    # lower), rising linearly; 3, 4 and 5 MHz fall just below the grid
+    # lines at rows 215.5, 269.5 and 323.5.
+    assert approx(tp_chart.wedge_column_freq_at_y(135), 1.49, 0.02)
+    assert approx(tp_chart.wedge_column_freq_at_y(351), 5.44, 0.03)
+    for mhz, row in ((3.0, 217.6), (4.0, 272.3), (5.0, 326.9)):
+        assert approx(tp_chart.wedge_row_for_freq(mhz), row, 0.5)
+        assert approx(tp_chart.wedge_column_freq_at_y(
+            tp_chart.wedge_row_for_freq(mhz)), mhz, 1e-9)
+    # The fan narrows from about 45 px to about 12 px.
+    assert approx(2 * tp_chart.wedge_half_width_at_y(135), 45.4, 1.0)
+    assert approx(2 * tp_chart.wedge_half_width_at_y(351), 12.4, 0.5)
+    w = tp_chart.WEDGE_COLUMN
+    assert w["y_top"] == 135 and w["y_bottom"] == 352
+    assert w["x"] <= tp_chart.WEDGE_CENTER_X - 23
+    assert w["x"] + w["width"] >= tp_chart.WEDGE_CENTER_X + 23
+
+
+def test_pluge_regions():
+    ids = [r["id"] for r in tp_chart.PLUGE_REGIONS]
+    assert set(ids) == {"PLUGE_WHITE_OUTER", "PLUGE_WHITE_INNER",
+                        "PLUGE_BLACK_OUTER", "PLUGE_BLACK_INNER", "PLUGE_GREY"}
+    lv = {r["id"]: r["expected_y10"] for r in tp_chart.PLUGE_REGIONS}
+    assert approx(lv["PLUGE_WHITE_OUTER"], 885.25, 0.01)
+    assert lv["PLUGE_WHITE_INNER"] == 940
+    assert approx(lv["PLUGE_BLACK_OUTER"], 129.7, 0.01)
+    assert lv["PLUGE_BLACK_INNER"] == 64
+    assert approx(lv["PLUGE_GREY"], 370.6, 0.01)
+    for r in tp_chart.PLUGE_REGIONS:
+        xl, yt, xr, yb = r["extent"]
+        for (x, y, w, h) in r["sample_boxes"]:
+            assert xl + 1.5 <= x and x + w - 1 <= xr - 1.5, r["id"]
+            assert yt + 1.5 <= y and y + h - 1 <= yb - 1.5, r["id"]
+            if r["id"] == "PLUGE_GREY":
+                continue        # the grey box has no bars
+            # Clear of the two bars.
+            for bl, br in tp_chart.PLUGE_BAR_X:
+                assert x > br + 2 or x + w - 1 < bl - 2, r["id"]
+
+
+def test_pulse_regions_inside_cells():
+    for r in tp_chart.PULSE_REGIONS:
+        s = r["sample_strip"]
+        xl, yt, xr, yb = r["extent"]
+        assert xl <= s["x"] and s["x"] + s["width"] - 1 <= xr, r["id"]
+        assert yt + 5 <= s["y"] and s["y"] + s["height"] - 1 <= yb - 5, r["id"]
+        assert approx(r["pulse_center_xy"][0], 685.93, 0.01)
+
+
+def test_row9_blocks():
+    st = tp_chart.CHROMA_STAIRCASE_REGIONS
+    assert [r["id"] for r in st] == ["MAG_33", "MAG_66", "MAG_100"]
+    for r in st:
+        x, y, w, h = r["box"]
+        xl, yt, xr, yb = r["extent"]
+        assert xl + 8 <= x and x + w - 1 <= xr - 8, r["id"]
+        assert yt + 5 <= y and y + h - 1 <= yb - 5, r["id"]
+        assert r["sample"]["size"] == (w, h)
+    x, y, w, h = tp_chart.RED_BLOCK["ideal_box"]
+    xl, yt, xr, yb = tp_chart.RED_BLOCK["extent"]
+    assert xl + 8 <= x and x + w - 1 <= xr - 8
 
 
 def test_artifact_regions_catalog():
@@ -244,6 +370,7 @@ def test_artifact_regions_catalog():
     expected = {"HD_RED_TOP", "HD_MAGENTA_TOP", "DC_TARTAN_BELOW",
                 "XC_BURST_3p58", "XC_BURST_4p43",
                 "XC_BURST_300TVL", "XC_BURST_400TVL",
+                "XC_BURST_300TVL_V", "XC_BURST_400TVL_V",
                 "XC_WEDGE_2p0MHz", "XC_WEDGE_2p5MHz", "XC_WEDGE_3MHz",
                 "XC_WEDGE_3p5MHz", "XC_WEDGE_4MHz",
                 "XC_WEDGE_4p5MHz", "XC_WEDGE_5MHz",
@@ -260,6 +387,14 @@ def test_artifact_regions_catalog():
         assert 0 <= x and x + w <= 720
         assert 0 <= y and y + h <= 486
         assert x % 2 == 0 and w % 2 == 0
+    box = {r["id"]: r["ideal_box"] for r in tp_chart.ARTIFACT_REGIONS}
+    # Hanging-dot strips straddle the top edge (y = 439.5) of the colour
+    # blocks; cross-luma boxes lie inside them.
+    for rid in ("HD_RED_TOP", "HD_MAGENTA_TOP"):
+        x, y, w, h = box[rid]
+        assert y < 439.5 < y + h - 1
+    x, y, w, h = box["XL_MAGENTA_INTERIOR"]
+    assert x >= 108 + 6 and x + w - 1 <= 161 - 6
 
 
 TESTS = [
@@ -274,6 +409,9 @@ TESTS = [
     test_tartan_region_record_shape,
     test_tartan_75_yellow_expected,
     test_gray_regions,
+    test_grid_model_matches_measured_lines,
+    test_cell_rect_and_int_box,
+    test_right_hand_tartan_and_gray_set,
     test_grid_landmarks,
     test_grid_landmark_distribution,
     test_ideal_picture_box,
@@ -282,6 +420,11 @@ TESTS = [
     test_registration_cross_catalog,
     test_black_circle_catalog,
     test_burst_regions_catalog,
+    test_burst_frequencies_are_as_captured,
+    test_wedge_geometry,
+    test_pluge_regions,
+    test_pulse_regions_inside_cells,
+    test_row9_blocks,
     test_artifact_regions_catalog,
 ]
 

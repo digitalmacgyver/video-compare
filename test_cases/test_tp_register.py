@@ -17,17 +17,15 @@ def approx(a, b, tol):
 
 def test_detect_grid_intersection_on_synthesized_ideal():
     Y, _, _ = tp_synthesize.synthesize(720, 486)
-    # Synthesizer draws the grid at canonical (60*c, 54*r) positions; the
-    # catalog ideal_x/ideal_y match those for the current catalog. The big
-    # circle's lower arc clips the bottom-left of L13's 24-px search window
-    # with antialiased pixels, biasing the projection centroid by ~1.3 px.
-    # Tolerance 1.8 px accommodates that case.
+    # The synthesizer draws the grid at the catalog's sub-pixel positions.
+    # The detector works on whole dark pixels, and the big circle's arc
+    # clips some search windows; tolerance 1.8 px accommodates both.
     for lm in tp_chart.GRID_LANDMARKS:
         result = tp_register.detect_fiducial(Y, lm)
         assert result is not None, f"no detection at {lm['id']}"
         det_x, det_y, conf = result
-        canon_x = round(lm["ideal_x"] / 60) * 60
-        canon_y = round(lm["ideal_y"] / 54) * 54
+        canon_x = lm["ideal_x"]
+        canon_y = lm["ideal_y"]
         assert approx(det_x, canon_x, 1.8), (
             f"{lm['id']} x: got {det_x:.2f}, want canonical {canon_x}"
         )
@@ -126,8 +124,8 @@ def test_detect_fiducial_dispatches_grid_intersection():
     # grid_intersection contract: returns (x, y, confidence)
     x, y, conf = det
     truth_x, truth_y = gt["grid_intersections"][lm["id"]]
-    assert abs(x - truth_x) < 0.5
-    assert abs(y - truth_y) < 0.5
+    assert abs(x - truth_x) < 1.0
+    assert abs(y - truth_y) < 1.0
 
 
 def test_detect_fiducial_unknown_kind_raises():
@@ -301,12 +299,12 @@ def test_detect_geometry_returns_full_block_on_clean_fixture():
     assert "derived" in geom
     tris = geom["fiducials"]["triangles"]
     assert set(tris.keys()) == {"TL", "TR", "BL", "BR"}
-    # Derived box from apex_inferred positions (operator-calibrated):
-    # TL/TR apex y≈1 (back_y=16, height=15); BL/BR apex y≈484.
-    # TL/BL apex x=181; TR/BR apex x=538 (symmetric top/bottom).
+    # Derived box from apex_inferred positions: the arrow tips lie on the
+    # picture edges (back_y=16, height=16), so TL/TR apex y≈0 and BL/BR
+    # apex y≈485. TL/BL apex x=181; TR/BR apex x=538.
     box = geom["derived"]["active_picture_box"]
-    assert abs(box["top"] - 1.0) < 1.5
-    assert abs(box["bottom"] - 484.0) < 1.5
+    assert abs(box["top"] - 0.0) < 1.5
+    assert abs(box["bottom"] - 485.0) < 1.5
     # left = mean(TL.x, BL.x) = mean(181, 181) = 181
     assert abs(box["left"] - 181.0) < 1.5
     # right = mean(TR.x, BR.x) = mean(538, 538) = 538

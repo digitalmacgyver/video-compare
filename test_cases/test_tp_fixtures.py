@@ -47,12 +47,14 @@ def test_fixture_identity_ground_truth_matches_chart_catalog():
 def test_fixture_shift_updates_ground_truth_and_frame():
     Y0, _, _, gt0 = tp_fixtures.synthesize_with_ground_truth()
     Y, U, V, gt = tp_fixtures.synthesize_with_ground_truth(shift=(5, 7))
-    # Pick whichever L1 lives at — its ground truth must shift by (5,7).
-    l1_orig = gt0["grid_intersections"]["L1"]
-    assert gt["grid_intersections"]["L1"] == (l1_orig[0] + 5, l1_orig[1] + 7)
-    # The pixel at the new position should be black (grid intersection).
-    nx, ny = gt["grid_intersections"]["L1"]
-    assert Y[ny, nx] == tp_chart.BLACK_Y10
+    # A landmark's ground truth must shift by (5,7).
+    lid = tp_chart.GRID_LANDMARKS[0]["id"]
+    l1_orig = gt0["grid_intersections"][lid]
+    assert gt["grid_intersections"][lid] == (l1_orig[0] + 5, l1_orig[1] + 7)
+    # The pixel nearest the new position should be near black (grid
+    # intersection; positions are sub-pixel).
+    nx, ny = gt["grid_intersections"][lid]
+    assert Y[int(ny + 0.5), int(round(nx))] < tp_chart.BLACK_Y10 + 40
     # Triangle TL back corner shifted by (5, 7).
     tl_orig = gt0["triangles"]["TL"]["back_corner_1"]
     assert gt["triangles"]["TL"]["back_corner_1"] == (tl_orig[0] + 5, tl_orig[1] + 7)
@@ -101,7 +103,7 @@ def test_fixture_blur_softens_edges_but_preserves_truth():
     # rises but should still be substantially darker than grey.
     # Pick any grid landmark.
     lm = tp_chart.GRID_LANDMARKS[0]
-    gx, gy = lm["ideal_x"], lm["ideal_y"]
+    gx, gy = int(round(lm["ideal_x"])), int(lm["ideal_y"] + 0.5)
     assert Y[gy, gx] > tp_chart.BLACK_Y10
     assert Y[gy, gx] < tp_chart.GREY_BACKGROUND_Y10 - 50
 
@@ -205,10 +207,11 @@ def test_simulate_capture_subpixel_horizontal_shift():
     Yi, _, _ = _ideal()
     Y, U, V, t = tp_fixtures.simulate_capture(shift_x=2.5)
     # A vertical grid line (dark dip) moves right by 2.5 px. Compare the
-    # dip centroid on a row with plain grey either side of the line.
-    row_i = 502.0 - Yi[135, 290:312].astype(float)
-    row_s = 502.0 - Y[135, 290:312].astype(float)
-    xs = np.arange(290, 312)
+    # dip centroid on a row with plain grey either side of the line
+    # (grid line 2 at x = 121.3, in the row of cells below the bursts).
+    row_i = 502.0 - Yi[135, 110:134].astype(float)
+    row_s = 502.0 - Y[135, 110:134].astype(float)
+    xs = np.arange(110, 134)
     ci = (row_i.clip(0) * xs).sum() / row_i.clip(0).sum()
     cs = (row_s.clip(0) * xs).sum() / row_s.clip(0).sum()
     assert abs((cs - ci) - 2.5) < 0.15, (ci, cs)

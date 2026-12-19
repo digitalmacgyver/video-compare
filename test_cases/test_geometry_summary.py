@@ -23,7 +23,7 @@ def _summary(Y):
 
 def test_identity_synth_arrow_spacings_within_tolerance():
     """On a clean synth, every arrow spacing should land within 2 px of
-    the chart-spec ideal (357 horizontal, 483 vertical)."""
+    the chart-spec ideal (357 horizontal, 485 vertical)."""
     Y, _, _ = tp_synthesize.synthesize()
     s = _summary(Y)
     sp = s["arrow_spacings_px"]
@@ -33,7 +33,7 @@ def test_identity_synth_arrow_spacings_within_tolerance():
         assert sp[edge]["ideal"] == 357
     for edge in ("left", "right"):
         assert abs(sp[edge]["delta"]) < 2.0, f"{edge} delta {sp[edge]['delta']}"
-        assert sp[edge]["ideal"] == 483
+        assert sp[edge]["ideal"] == 485
 
 
 def test_identity_synth_center_offset_near_zero():

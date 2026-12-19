@@ -75,19 +75,10 @@ def _extract_line(win, kind, stripe_angle_deg=None):
     if kind == "burst_horizontal":
         return win[:, w // 2]
     if kind == "burst_diagonal":
-        # Sample along the projection axis (perpendicular to the stripes).
-        # The synthesizer defines stripes by `proj = x*cos + y*sin`, so the
-        # direction of maximum modulation is (cos, sin) -- the same vector.
-        import scipy.ndimage as ndi
-        cx, cy = w / 2.0, h / 2.0
-        length = int(min(h, w))
-        theta = np.deg2rad(stripe_angle_deg)
-        t = np.linspace(-length / 2.0, length / 2.0, length)
-        xs = cx + t * np.cos(theta)
-        ys = cy + t * np.sin(theta)
-        return ndi.map_coordinates(
-            win.astype(np.float64), [ys, xs], order=1, mode="nearest"
-        )
+        # frequency_MHz is the horizontal component of a diagonal burst,
+        # and a horizontal cut through a diagonal sinusoid is a sinusoid
+        # at exactly that frequency.
+        return win[h // 2, :]
     raise ValueError(f"unknown burst kind: {kind}")
 
 
