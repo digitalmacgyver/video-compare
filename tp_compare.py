@@ -175,8 +175,34 @@ def _sidecar(c: Dict[str, Any], suffix: str) -> str:
         return "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
 
 
+_IDEAL_CROPS: Optional[Dict[str, str]] = None
+IDEAL_LABEL = "chart (ideal)"
+
+
+def _ideal_crop(suffix: str) -> str:
+    """Data URL of the same crop cut from the synthesized chart, for the
+    crops tp_overview_crops writes; empty for any other sidecar."""
+    global _IDEAL_CROPS
+    if _IDEAL_CROPS is None:
+        _IDEAL_CROPS = {}
+        try:
+            import cv2
+            import tp_overview_crops
+            suffixes = tp_overview_crops.output_suffixes()
+            for key, image in tp_overview_crops.ideal().items():
+                ok, png = cv2.imencode(".png", image)
+                if ok:
+                    _IDEAL_CROPS[suffixes[key]] = (
+                        "data:image/png;base64,"
+                        + base64.b64encode(png.tobytes()).decode("ascii"))
+        except Exception:               # the report is still complete without it
+            _IDEAL_CROPS = {}
+    return _IDEAL_CROPS.get(suffix, "")
+
+
 def _figures(captures, suffix: str, caption: str, cls: str = "") -> str:
-    """One image per capture, side by side."""
+    """One image per capture, side by side, after the same crop from the
+    ideal chart where there is one."""
     figs = []
     for c in captures:
         url = _sidecar(c, suffix)
@@ -185,6 +211,10 @@ def _figures(captures, suffix: str, caption: str, cls: str = "") -> str:
                         f'{_e(_label(c))}"><figcaption>{_e(_label(c))}</figcaption></figure>')
     if not figs:
         return ""
+    ref = _ideal_crop(suffix)
+    if ref:
+        figs.insert(0, f'<figure class="{cls} ideal"><img src="{ref}" alt="{_e(caption)}: '
+                       f'{IDEAL_LABEL}"><figcaption>{IDEAL_LABEL}</figcaption></figure>')
     return (f'<div class="figs"><div class="figs-title">{_e(caption)}</div>'
             f'<div class="figs-row">{"".join(figs)}</div></div>')
 
@@ -608,12 +638,51 @@ def render_levels(captures: List[Dict[str, Any]]) -> str:
         _table("<tr><th>Reference</th>" + "".join(f"<th>{_e(_label(c))}</th>"
                                                   for c in captures) + "</tr>",
                point_rows)) if point_rows else ""
+    # swatches: each source level on the chart against as delivered
+    levels = sorted({pct for pct, _ in ids})
+    sw_rows = []
+    for i, c in enumerate(captures):
+        cells = []
+        for pct in levels:
+            ps = [p for p in _g(c, "levels", "points", default=[])
+                  if p["pct"] == pct and p.get("measured_y10") is not None
+                  and p.get("status") in ("ok", "partial")]
+            if not ps:
+                cells.append(_td('<span class="muted">not measured</span>', cls="txt"))
+                continue
+            ideal = sum(p["ideal_y10"] for p in ps) / len(ps)
+            got = sum(p["measured_y10"] for p in ps) / len(ps)
+            cells.append(
+                '<td class="sw"><span class="swatch" title="chart" style="background:'
+                f'{_css_rgb([ideal, 512, 512])}"></span><span class="swatch" '
+                f'title="as delivered" style="background:{_css_rgb([got, 512, 512])}"></span>'
+                f'<div class="small">{_num((got - ideal) / 8.76, "{:+.1f}", "%")}</div></td>')
+        sw_rows.append(f"<tr>{_name_td(c, i)}{''.join(cells)}</tr>")
+    swatches = ""
+    if levels:
+        names = {0.0: "black", 100.0: "white"}
+        swatches = (
+            "<h3>The level references</h3>"
+            '<p class="legend">Left swatch: the chart. Right swatch: as delivered. The '
+            "figure is the error as a percentage of the black-to-white range. A screen "
+            "shows nothing below black or above white, so an error beyond either end "
+            "shows in the figure only.</p>"
+            + _table("<tr><th>Capture</th>"
+                     + "".join(f"<th>{pct:g}%{' ' + names[pct] if pct in names else ''}</th>"
+                               for pct in levels) + "</tr>", sw_rows, "data swatches"))
+    pluge = _figures(captures, "_overview_levels.png",
+                     "PLUGE as captured (3x): white, grey and black cells", "strip")
+    if pluge:
+        pluge += ('<p class="legend">The white cell is a 100% square on a 94% surround, the '
+                  "black cell a 0% square on a 7.5% surround. A square that cannot be told "
+                  "from its surround is an end that has been clipped.</p>")
     body = (_table(head, rows)
             + '<p class="legend">A level error is only partly correctable: gain and offset can '
               "be undone afterwards, but whatever was pushed past the end of the range in "
               "the direction of the error is gone. <b>Clipped</b> is what this capture shows; "
               "a headroom note says what an ideal full-range source would lose at this gain "
               "even though this chart did not reach it.</p>"
+            + swatches + pluge
             + (_series_key(captures) + chart if chart else "") + points)
     return _section(
         "levels", 2, "Luma levels and clipping",
@@ -849,7 +918,9 @@ def render_chroma_resolution(captures: List[Dict[str, Any]]) -> str:
         "chroma response; the phase between the two is the Y/C delay. One pixel is 74 ns. "
         "A delay that differs between the two colour pairs points to separate Cb and Cr "
         "paths, as on a component connection.",
-        _table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes))
+        _table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes)
+        + _figures(captures, "_overview_chroma_bursts.png",
+                   "Colour bursts as captured (3x): 0.5, 1.0 and 1.5 MHz", "strip"))
 
 
 # =====================================================================
@@ -938,7 +1009,10 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
         "pulse on grey is the cleanest of the three because neither side of it can be "
         "clipped. Each profile is drawn as a percentage of its own height and lined up on its "
         "highest sample, so an offset of half a sample between captures means nothing.",
-        _table(head, rows) + chart_html)
+        _table(head, rows)
+        + _figures(captures, "_overview_pulses.png",
+                   "2T pulses as captured (3x): on grey, on black, on white", "strip")
+        + chart_html)
 
 
 # =====================================================================
@@ -971,7 +1045,9 @@ def render_vertical(captures: List[Dict[str, Any]]) -> str:
         "Three bursts of near-horizontal stripes at 100, 200 and 300 TV lines, as a "
         "percentage of the capture's black-to-white span. Line doublers, scalers and "
         "field-based processing show up here; a plain capture should pass all three.",
-        _table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes))
+        _table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes)
+        + _figures(captures, "_overview_vertical.png",
+                   "Vertical bursts as captured (3x): 100, 200 and 300 TV lines", "strip"))
 
 
 # =====================================================================
@@ -1254,9 +1330,13 @@ figure.chart.third .canvas-wrap { height: 250px; }
 .figs-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .figs-row figure { background: var(--surface); border: 1px solid var(--line); padding: 6px; }
 .figs-row img { display: block; image-rendering: pixelated; max-width: 100%; height: auto; }
-.figs-row figure.tall img { max-height: 520px; width: auto; }
-.figs-row figure.burst img { max-height: 150px; width: auto; }
-.figs-row figure.wide img { max-width: 720px; }
+/* Crops of fine stripes are shown at their own size: a pixelated image
+   scaled by a fraction draws a pattern that is not in the capture. The
+   two that are scaled down are smoothed instead. */
+.figs-row figure.tall img { max-height: 520px; width: auto; image-rendering: auto; }
+.figs-row figure.wide img { max-width: 720px; image-rendering: auto; }
+.figs-row figure.ideal { border-style: dashed; }
+.figs-row figure.ideal figcaption { font-style: italic; }
 .figs-row figcaption { font-size: 11.5px; color: var(--text-2); margin-top: 4px;
   max-width: 220px; overflow-wrap: anywhere; }
 td.sw { text-align: center; }

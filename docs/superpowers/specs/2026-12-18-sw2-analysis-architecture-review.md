@@ -533,6 +533,11 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   the picture that explains it: the response curves, the level error by source level (a
   clipped end bends back to the nominal line), the diagonal bursts as captured, colour
   swatches as delivered, the 2T pulse profiles.
+- Every measured section shows the chart feature it measured, as captured, after the same
+  crop from the synthesized chart: PLUGE cells and level swatches (2), diagonal bursts (3),
+  colour swatches (4), colour bursts (5), 2T pulses (6), vertical bursts (7). Crops of fine
+  stripes are shown at a whole-number scale, because a fractional one draws a pattern that
+  is not in the capture.
 - Row labels are the capture file names without the prefix most of them share, the same in
   every table and chart; a capture keeps one colour throughout. Gain is signed (negative is
   below nominal) everywhere.

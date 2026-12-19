@@ -14,7 +14,7 @@ near-ideal reference.
 
 | File | What it is |
 |------|------------|
-| `report.html` | The full comparison report. Self-contained (images embedded, about 13 MB); download it and open it in a browser. Needs network access only for Chart.js; without it the tables still carry every figure. |
+| `report.html` | The full comparison report. Self-contained (images embedded, about 15 MB); download it and open it in a browser. Needs network access only for Chart.js; without it the tables still carry every figure. |
 | `overview.png` | Screenshot of the top of the report. |
 | `*_stage2.json` | The per-capture measurements the report was rendered from. |
 

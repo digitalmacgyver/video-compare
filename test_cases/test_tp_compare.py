@@ -452,7 +452,9 @@ def test_sidecar_images_are_embedded_when_present():
         for suffix in ("_overlay.png", "_wedge.png", "_overview_burst_300TVL.png"):
             cv2.imwrite(os.path.join(tmp, "pic_stage2" + suffix), img)
         html = tp_compare.render_page([tp_compare.load_capture(path)])
-        assert html.count("data:image/png;base64,") == 3
+        # three sidecars, and the ideal chart's crop beside the burst
+        assert html.count("data:image/png;base64,") == 4
+        assert html.count('class="burst ideal"') == 1
         assert "Frequency wedge as captured" in html
         assert "300 TVL diagonal burst as captured" in html
         assert "400 TVL diagonal burst as captured" not in html
@@ -462,6 +464,73 @@ def test_sidecar_images_are_embedded_when_present():
         assert "Where each measurement was taken" not in plain
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_every_measured_section_shows_its_crops_with_the_ideal_first():
+    """Sections 2, 5, 6 and 7 each show the chart feature they measure,
+    as captured, after the same crop from the ideal chart."""
+    import cv2
+    import numpy as np
+    import tp_overview_crops
+    tmp = tempfile.mkdtemp(prefix="tp_compare_test_")
+    try:
+        caps = []
+        for name in ("one", "two"):
+            path = os.path.join(tmp, f"{name}_stage2.json")
+            with open(path, "w") as f:
+                json.dump(_cap(name), f)
+            for suffix in tp_overview_crops.output_suffixes().values():
+                cv2.imwrite(os.path.splitext(path)[0] + suffix,
+                            np.zeros((8, 8, 3), dtype=np.uint8))
+            caps.append(tp_compare.load_capture(path))
+        html = tp_compare.render_page(caps)
+        for sid, caption in (
+                ("levels", "PLUGE as captured (3x): white, grey and black cells"),
+                ("chroma", "Colour bursts as captured (3x): 0.5, 1.0 and 1.5 MHz"),
+                ("transient", "2T pulses as captured (3x): on grey, on black, on white"),
+                ("vertical", "Vertical bursts as captured (3x): 100, 200 and 300 TV lines")):
+            sec = _section(html, sid)
+            assert f'<div class="figs-title">{caption}</div>' in sec, sid
+            figs = re.findall(r'<figure class="strip[^"]*">.*?<figcaption>(.*?)</figcaption>',
+                              sec, re.S)
+            assert figs == [tp_compare.IDEAL_LABEL, "one", "two"], (sid, figs)
+        ideal = re.findall(r'<figure class="[^"]*ideal"><img src="([^"]+)"', html)
+        assert len(ideal) == len(tp_overview_crops.output_suffixes())
+        assert len(set(ideal)) == len(ideal), "each crop has its own reference"
+        assert "cannot be told from its surround" in _section(html, "levels")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_level_references_are_shown_as_swatches():
+    dim = _cap("dim")
+    for p in dim["levels"]["points"]:
+        p["measured_y10"] = 64.0 + (p["ideal_y10"] - 64.0) * 0.9
+    cut = _cap("cut")
+    for p in cut["levels"]["points"]:
+        if p["pct"] == 100.0:
+            p.update({"status": "out_of_frame", "measured_y10": None})
+    html = tp_compare.render_page([_cap("ideal"), dim, cut])
+    lev = _section(html, "levels")
+    table = lev[lev.index("<h3>The level references</h3>"):]
+    table = table[:table.index("</table>")]
+    heads = re.findall(r"<th>([^<]*%[^<]*)</th>", table)
+    assert heads[0] == "0% black" and heads[-1] == "100% white", heads
+    assert heads == sorted(heads, key=lambda h: float(h.split("%")[0]))
+    assert "20%" in heads and "50%" in heads and "7.5%" in heads
+    # one pair of swatches per level: the chart, then as delivered
+    row = _row(table, "ideal")
+    assert row.count('class="swatch"') == 2 * len(heads)
+    assert 'title="chart" style="background:rgb(255,255,255)"' in row
+    assert 'title="as delivered" style="background:rgb(0,0,0)"' in row
+    # a 10% gain loss: white is delivered at 90% and says so
+    drow = _row(table, "dim")
+    assert 'title="as delivered" style="background:rgb(230,230,230)"' in drow
+    assert f"{MINUS}10.0%" in drow and f"{MINUS}5.0%" in drow
+    # a reference outside the picture is not drawn
+    crow = _row(table, "cut")
+    assert crow.count('class="swatch"') == 2 * (len(heads) - 1)
+    assert "not measured" in crow
 
 
 def test_number_formatting():
@@ -500,6 +569,8 @@ TESTS = [
     test_charts_carry_one_dataset_per_capture_in_fixed_colours,
     test_a_capture_with_nothing_measured_still_renders,
     test_sidecar_images_are_embedded_when_present,
+    test_every_measured_section_shows_its_crops_with_the_ideal_first,
+    test_level_references_are_shown_as_swatches,
     test_number_formatting,
 ]
 
