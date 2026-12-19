@@ -26,7 +26,7 @@ _TOOL_VERSION = "tp_measure 0.2"
 # physical units (resolution, levels, yc_separation, chroma_resolution,
 # vertical_resolution). Files without it predate the re-design and must
 # be re-measured.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _probe_stream(capture_path: str) -> Tuple[str, str]:
@@ -1059,6 +1059,128 @@ def _interp_half_crossing(profile, xs, peak_idx, half_value, direction):
     return None
 
 
+# ---- ringing beside a 2T line ----------------------------------------
+#
+# A 2T line never crosses its own background: beside it the level only
+# returns to the background. Ringing does cross it, so the first lobe of
+# ringing is the largest excursion of the opposite sign close to the
+# line. Looking for "the largest deviation near the line" instead reads
+# the skirt of a slightly wide line as ringing.
+
+RING_HALF_PX = 16             # profile kept either side of the line
+RING_LOBE_PX = (3, 8)         # where the first lobe of ringing sits
+RING_TRAIL_PX = (5, 16)       # beyond the base of the line
+RING_BACKGROUND_PX = (17, 22)
+RING_MIN_LINES = 5            # grid segments needed for a pooled figure
+RING_MIN_HEIGHT = 0.15 * tp_chart.Y_RANGE     # codes; less is not a line
+_RING_TAPS = 8
+_RING_MARGIN_PX = RING_BACKGROUND_PX[1] + 3   # profile needed either side
+
+
+def _aligned_profile(profile: np.ndarray, centre: float, half: int) -> np.ndarray:
+    """`profile` at centre-half .. centre+half in whole-pixel steps
+    (windowed-sinc interpolation), so that lines sitting at different
+    sub-pixel positions can be pooled sample for sample."""
+    x = centre + np.arange(-half, half + 1, dtype=np.float64)
+    i0 = np.floor(x).astype(int)
+    t = x - i0
+    out = np.zeros_like(x)
+    last = len(profile) - 1
+    for k in range(-_RING_TAPS, _RING_TAPS + 1):
+        a = t - k
+        out += (profile[np.clip(i0 + k, 0, last)] * np.sinc(a)
+                * np.cos(np.pi * a / (2 * _RING_TAPS + 2)) ** 2)
+    return out
+
+
+def ringing_from_profile(pct: np.ndarray) -> Dict[str, Any]:
+    """Ringing and trail from a line profile in percent of the line's own
+    height (100 at its centre, 0 = background), centred and RING_HALF_PX
+    either side."""
+    h = (len(pct) - 1) // 2
+    d = np.arange(-h, h + 1)
+
+    def lobe(side):
+        m = (side * d >= RING_LOBE_PX[0]) & (side * d <= RING_LOBE_PX[1])
+        return float(max(0.0, -pct[m].min()))
+
+    def trail(side):
+        m = (side * d >= RING_TRAIL_PX[0]) & (side * d <= RING_TRAIL_PX[1])
+        return float(np.sqrt(np.mean(pct[m] ** 2)))
+
+    before, after = lobe(-1), lobe(+1)
+    return {"ringing_before_pct": before, "ringing_after_pct": after,
+            "ringing_pct": max(before, after),
+            "trail_before_pct": trail(-1), "trail_after_pct": trail(+1)}
+
+
+def line_transient(profile: np.ndarray, x0: float, centre_guess: float,
+                   polarity: int) -> Optional[Dict[str, Any]]:
+    """Profile of one 2T line, aligned on its own centre and in percent
+    of its own height. `profile` is the luma across the line (rows
+    averaged), `x0` the canvas x of its first sample. None when the line
+    is not there or too close to the end of the profile."""
+    n = len(profile)
+    c0 = int(round(centre_guess - x0))
+    if c0 - _RING_MARGIN_PX < 0 or c0 + _RING_MARGIN_PX >= n:
+        return None
+    b0, b1 = RING_BACKGROUND_PX
+    left = profile[c0 - b1:c0 - b0 + 1]
+    right = profile[c0 + b0:c0 + b1 + 1]
+    background = float(np.median(np.concatenate([left, right])))
+    near = polarity * (profile[c0 - 3:c0 + 4] - background)
+    k = c0 - 3 + int(np.argmax(near))
+    y0, y1, y2 = (polarity * (profile[k + j] - background) for j in (-1, 0, 1))
+    denom = y0 - 2.0 * y1 + y2
+    centre = k + (0.5 * (y0 - y2) / denom if denom < 0 else 0.0)
+    aligned = _aligned_profile(np.asarray(profile, dtype=np.float64), centre,
+                               RING_HALF_PX) - background
+    height = float(aligned[RING_HALF_PX])
+    if polarity * height < RING_MIN_HEIGHT:
+        return None                       # no line here
+    if abs(float(np.median(left)) - float(np.median(right))) > 0.1 * abs(height):
+        return None                       # an edge, not a line on one background
+    pct = aligned / height * 100.0
+    out = ringing_from_profile(pct)
+    out.update({"centre_x": float(x0 + centre), "background_y10": background,
+                "height_y10": height, "profile_pct": [round(float(v), 2) for v in pct]})
+    return out
+
+
+def measure_grid_line_ringing(Y, affine, raster=None) -> Dict[str, Any]:
+    """Ringing beside the chart's vertical grid lines, pooled.
+
+    Every grid line is a black 2T pulse on grey, the same shape as the
+    pulse cells but many times over, and neither side of it can be
+    clipped. The segments in tp_chart.RINGING_GRID_SEGMENTS have plain
+    grey either side. Each is aligned on its own centre; the pooled
+    profile is the median across segments, which rejects noise and any
+    segment that is disturbed."""
+    ax0, ax1, ay0, ay1 = usable_area(raster)
+    M = np.asarray(affine, dtype=np.float64)
+    profiles = []
+    for k, y0, y1 in tp_chart.RINGING_GRID_SEGMENTS:
+        cx = M[0, 0] * tp_chart.grid_x(k) + M[0, 2]
+        xa = int(round(cx)) - _RING_MARGIN_PX - _RING_TAPS
+        xb = int(round(cx)) + _RING_MARGIN_PX + _RING_TAPS + 1
+        if xa < ax0 or xb - 1 > ax1 or y0 < ay0 or y1 > ay1:
+            continue
+        line = line_transient(Y[y0:y1 + 1, xa:xb].astype(np.float64).mean(axis=0),
+                              xa, cx, -1)
+        if line:
+            profiles.append(line)
+    out = {"segments_used": len(profiles),
+           "segments_total": len(tp_chart.RINGING_GRID_SEGMENTS),
+           "status": "ok" if len(profiles) >= RING_MIN_LINES else "not_measured"}
+    if out["status"] != "ok":
+        return out
+    pooled = np.median(np.array([p["profile_pct"] for p in profiles]), axis=0)
+    out.update(ringing_from_profile(pooled))
+    out["height_y10"] = float(np.median([abs(p["height_y10"]) for p in profiles]))
+    out["profile_pct"] = [round(float(v), 2) for v in pooled]
+    return out
+
+
 def _measure_one_pulse(Y, region, affine):
     profile, xs, pcx_cap = _profile_through_pulse(Y, region, affine)
     if profile is None or profile.size < 10:
@@ -1097,36 +1219,9 @@ def _measure_one_pulse(Y, region, affine):
     fwhm_ns = (fwhm_px / tp_chart.NTSC_SAMPLE_RATE_MHZ * 1000.0
                if fwhm_px is not None else None)
 
-    # Ringing: max deviation from background in the pre-pulse and
-    # post-pulse "wake" regions (3..12 px from the peak), expressed
-    # as a % of the pulse amplitude. Bias the sign so a same-direction
-    # excursion as the pulse is reported positive (overshoot), and
-    # the opposite is negative (undershoot).
-    def _wake_deviation(left, right):
-        m = ((xs >= left) & (xs <= right))
-        if not m.any():
-            return None
-        wake = profile[m] - background
-        # Pick the most-extreme sample (signed) — magnitude is what we
-        # actually display, but we also keep the sign for verdict logic.
-        idx = int(np.argmax(np.abs(wake)))
-        signed = float(wake[idx])
-        return signed
-    pre_dev  = _wake_deviation(center_x - 12, center_x - 3)
-    post_dev = _wake_deviation(center_x + 3,  center_x + 12)
-    def _pct(d):
-        if d is None or amplitude_abs < 1e-6:
-            return None
-        # Same direction as the main pulse → positive ringing %.
-        # Opposite direction (undershoot) → negative.
-        sign = 1.0 if (d * polarity) >= 0 else -1.0
-        return float(sign * abs(d) / amplitude_abs * 100.0)
-    pre_ring_pct  = _pct(pre_dev)
-    post_ring_pct = _pct(post_dev)
-    max_ring_pct  = max(
-        (abs(p) for p in (pre_ring_pct, post_ring_pct) if p is not None),
-        default=None,
-    )
+    # Ringing: the largest excursion of the opposite sign close to the
+    # pulse (see line_transient), and the trail beyond its base.
+    line = line_transient(profile, float(xs[0]), center_x, polarity) or {}
 
     # Echo: any deviation further out (|dx| ∈ [15, 25]).
     def _echo_max(side):
@@ -1147,7 +1242,7 @@ def _measure_one_pulse(Y, region, affine):
     # below black on the white-on-black pulse (which a black clipper
     # removes), above white on the black-on-white pulse. Relative to the
     # capture's own background level, so a level offset does not hide it.
-    undershoot_pct = max(0.0, -min(pre_ring_pct, post_ring_pct))
+    undershoot_pct = line.get("ringing_pct")
 
     return {
         "id":                region["id"],
@@ -1161,9 +1256,11 @@ def _measure_one_pulse(Y, region, affine):
                                           * 100.0),
         "fwhm_px":           fwhm_px,
         "fwhm_ns":           fwhm_ns,
-        "pre_ringing_pct":   pre_ring_pct,
-        "post_ringing_pct":  post_ring_pct,
-        "max_ringing_pct":   max_ring_pct,
+        "ringing_before_pct": line.get("ringing_before_pct"),
+        "ringing_after_pct": line.get("ringing_after_pct"),
+        "ringing_pct":       line.get("ringing_pct"),
+        "trail_before_pct":  line.get("trail_before_pct"),
+        "trail_after_pct":   line.get("trail_after_pct"),
         "echo_left_y10":     echo_left,
         "echo_right_y10":    echo_right,
         "echo_pct":          echo_pct,
@@ -1335,10 +1432,15 @@ def measure_radial_wedge(Y, U, V, affine, span=None, scale_x=1.0,
 BLACK_UNDERSHOOT_KEPT_PCT = 0.5     # of the pulse height
 
 
-def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
+def measure_pulse_response(Y, U, V, affine, raster=None) -> Dict[str, Any]:
     """Sample the three 2T pulse cells (white-on-black, black-on-white,
     white-on-grey) and return per-cell amplitude, FWHM, ringing, echo
-    and the undershoot beyond the background.
+    and the undershoot beyond the background, plus the ringing beside
+    the grid lines pooled over the chart (`grid_lines`).
+
+    The headline ringing figure is the pooled one: it rests on many
+    lines instead of one. The pulse on grey stands in when too few grid
+    segments are in the picture.
 
     A black clipper shows as a white-on-black pulse with no undershoot
     below black while the white-on-grey pulse has one.
@@ -1355,6 +1457,8 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
         "wog_fwhm_ns":   None,
         "wog_ringing_pct": None,
         "wog_echo_pct":  None,
+        "ringing_pct":   None,
+        "ringing_source": None,
         "wob_undershoot_pct": None,
         "wog_undershoot_pct": None,
         "black_clipper_present": None,
@@ -1368,7 +1472,7 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
     if wog and wog.get("fwhm_ns") is not None:
         summary["wog_fwhm_ns"] = wog["fwhm_ns"]
     if wog:
-        summary["wog_ringing_pct"] = wog.get("max_ringing_pct")
+        summary["wog_ringing_pct"] = wog.get("ringing_pct")
         summary["wog_echo_pct"]    = wog.get("echo_pct")
     if wob:
         summary["wob_undershoot_pct"] = wob.get("undershoot_pct")
@@ -1381,7 +1485,15 @@ def measure_pulse_response(Y, U, V, affine) -> Dict[str, Any]:
         elif under_grey is not None and under_grey >= 1.0 and under_black < 0.3 * under_grey:
             summary["black_clipper_present"] = True
 
-    return {"regions": regions_out, "summary": summary}
+    grid_lines = measure_grid_line_ringing(Y, affine, raster)
+    if grid_lines["status"] == "ok":
+        summary["ringing_pct"] = grid_lines["ringing_pct"]
+        summary["ringing_source"] = "grid_lines"
+    elif summary["wog_ringing_pct"] is not None:
+        summary["ringing_pct"] = summary["wog_ringing_pct"]
+        summary["ringing_source"] = "pulse_on_grey"
+
+    return {"regions": regions_out, "grid_lines": grid_lines, "summary": summary}
 
 
 LANDMARK_AGREEMENT_PX = 1.0
@@ -1520,7 +1632,9 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M, variant)
     chroma_resolution = tp_freq.measure_chroma_resolution(
         frames, Mf, raster, scale_x, luma_gain, chroma_gain)
-    pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
+    # A still chart: the mean of the frames read has less noise than one.
+    Y_mean = np.mean([f[0] for f in frames], axis=0)
+    pulse_response = measure_pulse_response(Y_mean, U_p, V_p, M, raster)
     vertical_resolution = tp_freq.measure_vertical_resolution(frames, Mf, raster, span)
 
     # Say, next to every measurement, whether its region was all picture.

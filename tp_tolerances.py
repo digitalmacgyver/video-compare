@@ -88,7 +88,7 @@ BANDS: Dict[str, Dict[str, Any]] = {
     # --- transient response ---
     "ringing_2t_pct": {
         "kind": "upper", "good": 2.0, "warn": 5.0, "unit": "%",
-        "label": "2T pulse ringing",
+        "label": "2T line ringing",
         "source": "Tektronix graticule marks",
     },
     # --- chroma / luma timing ---

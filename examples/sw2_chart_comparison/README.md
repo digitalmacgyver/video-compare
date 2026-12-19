@@ -14,7 +14,7 @@ near-ideal reference.
 
 | File | What it is |
 |------|------------|
-| `report.html` | The full comparison report. Self-contained (images embedded, about 15 MB); download it and open it in a browser. Needs network access only for Chart.js; without it the tables still carry every figure. |
+| `report.html` | The full comparison report. Self-contained (images embedded, about 16 MB); download it and open it in a browser. Its last appendix explains the units it uses (dB, TV lines, IRE, RMS and so on) with example pictures. Needs network access only for Chart.js; without it the tables still carry every figure. |
 | `overview.png` | Screenshot of the top of the report. |
 | `*_stage2.json` | The per-capture measurements the report was rendered from. |
 
@@ -43,6 +43,9 @@ source.
 - **Y/C delay.** Four decoders place chroma within 10 ns of luma. The two
   component-output captures differ between color pairs (`dvsc`: -177 ns on
   red/cyan, -53 ns on blue/yellow), which suggests separate Cb and Cr paths.
+- **Transients are clean everywhere.** `es35v` leaves a 1.6% lobe after each
+  line and `dps` a faint trail (0.55% RMS) to the right of it; the rest are
+  under 1%.
 - **The DVD source reads as it should:** flat to the end of the wedge, levels
   within 0.5%, colors within 0.1%, no cross-color. Its Y/C separation columns
   are marked not applicable.
@@ -54,9 +57,10 @@ source.
 - The decoder type is inferred from the Y/C measurements; treat it as a guess.
 - The blue/yellow Y/C delay comes from one burst of about two cycles and is less
   certain than the red/cyan figure.
-- 2T ringing reads 2.6 to 3.0% on the DVD source and on the two `snell`
-  decoders (4.1% on `dps`), over the 2% line taken from waveform-monitor
-  graticules, so those cells carry a warning mark.
+- Ringing is measured beside the chart's 2T grid lines, which carry almost
+  nothing above 4 MHz. No source rings by more than 1.6% there (`es35v`). The
+  ripple that `dps` shows beside the bottom of the frequency wedge is ringing at
+  the top of the band, which those lines do not provoke, and it is not measured.
 
 ## Regenerating
 

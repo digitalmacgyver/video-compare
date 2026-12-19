@@ -120,7 +120,8 @@ def test_sections_come_in_order_of_importance_with_no_score():
     html = tp_compare.render_page([_cap("alpha"), _cap("beta")])
     ids = re.findall(r'<section id="([a-z]+)">', html)
     assert ids == ["glance", "resolution", "levels", "yc", "colour", "chroma",
-                   "transient", "vertical", "position", "decoder", "appendix"], ids
+                   "transient", "vertical", "position", "decoder", "appendix",
+                   "measures"], ids
     for word in ("Overall", "overall score</th>", "/100", "Score"):
         assert word not in html, word
     assert "There is no overall score" in html
@@ -354,6 +355,37 @@ def test_transient_section():
     assert " ns</td>" in _row(tr, "plain")
     for pid in ("wog", "wob", "bow"):
         assert f'id="chart-pulse-pulse_{pid}"' in tr
+    assert 'id="chart-grid-line"' in tr
+
+
+def test_ringing_comes_from_the_grid_lines_and_a_wide_line_is_not_ringing():
+    ring = _cap("ringing", pulse_response__grid_lines__ringing_before_pct=0.4,
+                pulse_response__grid_lines__ringing_after_pct=6.2,
+                pulse_response__grid_lines__trail_before_pct=0.12,
+                pulse_response__grid_lines__trail_after_pct=0.55,
+                pulse_response__summary__ringing_pct=6.2)
+    html = tp_compare.render_page([ring, _cap("ideal")])
+    tr = _section(html, "transient")
+    row = _row(tr, "ringing")
+    assert "6.2%" in row and "0.4%" in row and "0.55%" in row and "0.12%" in row
+    assert row.count("mk-bad") == 1 and row.count("mk-good") == 2, row   # after; before, pulse
+    assert "mk-bad" not in _row(tr, "ideal")
+    assert "Ringing beside the grid lines" in tr and "Trail beside the grid lines" in tr
+    glance = _row(_section(html, "glance"), "ringing")
+    assert "6.2%" in glance
+    # the pooled profile is charted for both captures
+    assert '"id": "chart-grid-line"' in html
+
+    # too few grid lines in the picture: the pulse on grey stands in, and the report says so
+    few = _cap("few")
+    few["pulse_response"]["grid_lines"] = {"status": "not_measured", "segments_used": 2,
+                                           "segments_total": 8}
+    few["pulse_response"]["summary"].update({"ringing_pct": 1.3,
+                                             "ringing_source": "pulse_on_grey"})
+    html = tp_compare.render_page([few])
+    tr = _section(html, "transient")
+    assert "too few grid lines are in the picture" in tr
+    assert "1.3%" in _row(_section(html, "glance"), "few")
 
 
 def test_vertical_and_position_sections():
@@ -413,8 +445,9 @@ def test_charts_carry_one_dataset_per_capture_in_fixed_colours():
     m = re.search(r"var charts = (\[.*?\]);\n", html, re.S)
     charts = json.loads(m.group(1))
     ids = [c["id"] for c in charts]
-    assert ids == ["chart-resolution", "chart-levels", "chart-pulse-pulse_wog",
-                   "chart-pulse-pulse_wob", "chart-pulse-pulse_bow"], ids
+    assert ids == ["chart-resolution", "chart-levels", "chart-grid-line",
+                   "chart-pulse-pulse_wog", "chart-pulse-pulse_wob",
+                   "chart-pulse-pulse_bow"], ids
     for chart in charts:
         assert [d["label"] for d in chart["datasets"]] == ["a", "b", "c"]
         assert [d["color"] for d in chart["datasets"]] == tp_compare.SERIES[:3]
@@ -453,7 +486,9 @@ def test_sidecar_images_are_embedded_when_present():
         img = np.zeros((8, 8, 3), dtype=np.uint8)
         for suffix in ("_overlay.png", "_wedge.png", "_overview_burst_300TVL.png"):
             cv2.imwrite(os.path.join(tmp, "pic_stage2" + suffix), img)
-        html = tp_compare.render_page([tp_compare.load_capture(path)])
+        # the last appendix draws its own pictures: leave it out of the count
+        measured = lambda page: page[:page.index('<section id="measures">')]
+        html = measured(tp_compare.render_page([tp_compare.load_capture(path)]))
         # three sidecars, and the ideal chart's crop beside the burst
         assert html.count("data:image/png;base64,") == 4
         assert html.count('class="burst ideal"') == 1
@@ -461,7 +496,7 @@ def test_sidecar_images_are_embedded_when_present():
         assert "300 TVL diagonal burst as captured" in html
         assert "400 TVL diagonal burst as captured" not in html
         assert "Where each measurement was taken" in html
-        plain = tp_compare.render_page([_cap("pic")])
+        plain = measured(tp_compare.render_page([_cap("pic")]))
         assert "data:image/png" not in plain
         assert "Where each measurement was taken" not in plain
     finally:
@@ -565,6 +600,7 @@ TESTS = [
     test_colour_section_shows_swatches_errors_and_matrix,
     test_chroma_resolution_and_delay,
     test_transient_section,
+    test_ringing_comes_from_the_grid_lines_and_a_wide_line_is_not_ringing,
     test_vertical_and_position_sections,
     test_decoder_section_marks_the_best_candidate,
     test_tolerance_bands_are_listed,

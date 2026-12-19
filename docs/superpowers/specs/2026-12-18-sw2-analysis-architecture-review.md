@@ -554,6 +554,30 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   | Chroma bursts by single-row FFT against 896 codes | 62 / 48 / 71%, not monotonic | sine fit of U and V along the two colours, against the capture's chroma gain: 100 / 99 / 99% |
   | Black clipper: any background sample below code 64 | "present" on both captures that retain setup | undershoot beside the white-on-black pulse relative to the capture's own black: kept on all six |
 
+- **Ringing, corrected after the first report (schema version 3).** The first measure
+  took the largest deviation of either sign from 3 px out beside the pulse on grey. On
+  most sources that is the skirt of the pulse itself, which has the pulse's own sign: it
+  read 4.1% on dps, 3.0% on the DVD source and 2.6 to 2.8% on the Snell decoders, none
+  of which ring by that much. A 2T line never crosses its background, so ringing is now
+  the largest excursion of the *opposite* sign 3 to 8 px from the line, and whatever is
+  left 5 to 16 px out is reported apart as the trail (RMS). Both are measured on the
+  vertical grid lines, which are 2T pulses like the pulse cells but can be pooled: eight
+  segments with plain grey for 25 px either side (`tp_chart.RINGING_GRID_SEGMENTS`), each
+  aligned on its own sub-pixel centre, median across segments, mean of the frames read.
+  Results: es35v 1.0% before and 1.6% after the line; dps 0.2% ringing but a 0.55% trail
+  to the right; everything else under 0.7%; the DVD source 0.3%. The pulse on grey gives
+  the figure when fewer than five segments are in the picture.
+- The same check corrected two widths in the catalog. Every source, the DVD version
+  included, measures the grid lines and the pulses on grey and on white at 250 ns at half
+  height (the chart description's NTSC 2T) and the pulse on black at 205 ns; the catalog
+  had 168 ns and 200 ns.
+- 2T lines carry almost nothing above 4 MHz and do not provoke ringing at the top of the
+  band. dps shows that kind beside the bottom of the frequency wedge (about 1.2% RMS, 3 to
+  14 px beyond the fan at 5.2 to 5.4 MHz, alternating pixel to pixel). It is noted in the
+  report and deliberately not measured yet: further artefacts are to be taken as a batch.
+- The report ends with an appendix that explains each unit it uses, with one row of
+  pictures per unit drawn from the synthesized chart by `tp_explain.py` (a burst at 0, -3
+  and -6 dB, a pulse with 2 and 5% ringing, and so on).
 - New from the same fit: **Y/C delay**, the phase of the chroma sinusoid against the luma
   one in each colour burst. Four devices are within 10 ns. The two component-output
   captures differ between colour pairs (dvsc: red/cyan -177 ns, blue/yellow -53 ns; es35v:
@@ -580,8 +604,9 @@ references; the rest are proposals to be tuned.
 | Chroma -3 dB point (step 8) | at least 1.0 MHz | at least 0.5 MHz | proposal; NTSC I is 1.3 MHz, Q 0.5 MHz |
 | Vertical response at 300 TVL (step 8) | at least 90% | at least 70% | proposal |
 
-The DVD source reads 2.9% ringing on the pulse on grey and the two Snell decoders 2.6 to
-2.8%, so the 2% line marks them as warnings; the band is left as sourced.
+The 2.6 to 4.1% first read on the pulse on grey for the DVD source, the Snell decoders
+and dps was not ringing: see the correction under 5.7. Measured as below, no source
+exceeds 1.6% and the 2% line marks none of them.
 
 ## 7. Implementation plan
 

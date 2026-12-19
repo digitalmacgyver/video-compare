@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import tp_tolerances
 from tp_tolerances import grade
 
-SCHEMA_VERSION = 2          # must match tp_measure.SCHEMA_VERSION
+SCHEMA_VERSION = 3          # must match tp_measure.SCHEMA_VERSION
 NS_PER_PX = 1000.0 / 13.5
 
 # Categorical series colours, in fixed order (validated for the dark
@@ -358,7 +358,8 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
          + T("chroma_minus3db_mhz")),
         ("Y/C delay", "Chroma position against luma: positive is chroma late (to the right). "
          + T("yc_delay_ns")),
-        ("2T ringing", "Overshoot around the 2T pulse on grey. " + T("ringing_2t_pct")),
+        ("2T ringing", "Ringing beside the chart's 2T grid lines, pooled (the pulse on grey "
+         "when too few of them are in the picture). " + T("ringing_2t_pct")),
         ("300 TVL", "Amplitude of the 300 TVL vertical burst. "
          + T("vertical_response_300_pct")),
     ]
@@ -378,7 +379,7 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         diag = _g(yc, "luma_loss", "worst_diagonal_db")
         verr = _max_vector_error(c)
         delay = _g(cr, "delay", "worst_ns")
-        ring = _g(c, "pulse_response", "summary", "wog_ringing_pct")
+        ring = _g(c, "pulse_response", "summary", "ringing_pct")
         v300 = _g(c, "vertical_resolution", "response_at", "300")
         if graded_yc:
             yc_cells = [
@@ -974,24 +975,44 @@ def _pulse_profile(r: Dict[str, Any], half: int = 12) -> Optional[List[Optional[
 def render_transient(captures: List[Dict[str, Any]]) -> str:
     if not any(c.get("pulse_response") for c in captures):
         return ""
+    ring_tip = ("The furthest the level swings past the background, to the opposite side "
+                "from the line, within 3 to 8 pixels of it; as a percentage of the line's "
+                "depth, pooled over the grid lines. ")
+    trail_tip = ("What is left 5 to 16 pixels from the line (RMS, as a percentage of the "
+                 "line's depth): a smear, or a long weak ripple. ")
     head = ("<tr><th rowspan='2'>Capture</th>"
             "<th colspan='3' class='grp'>2T pulse width at half height</th>"
-            "<th colspan='2' class='grp'>Pulse on grey</th>"
+            + _th("Ringing beside the grid lines",
+                  ring_tip + tp_tolerances.describe("ringing_2t_pct"),
+                  colspan="2", **{"class": "grp"})
+            + _th("Trail beside the grid lines", trail_tip, colspan="2", **{"class": "grp"})
+            + "<th colspan='2' class='grp'>Pulse on grey</th>"
             + _th("Undershoot below black", "The dip below black beside the white-on-black "
                   "pulse, as a percentage of the pulse height and relative to the "
                   "capture's own black. A path that clips at black removes it.",
                   rowspan="2") + "</tr><tr>"
             + "".join(f"<th>{_e(name)}</th>" for _, name in _PULSES)
-            + _th("ringing", "Largest overshoot or undershoot beside the pulse, as a "
-                  "percentage of its height.")
-            + _th("echo", "Largest disturbance further from the pulse.")
+            + _th("before", ring_tip + "Before: to the left of the line.")
+            + _th("after", ring_tip + "After: to the right of the line.")
+            + _th("before", trail_tip + "Before: to the left of the line.")
+            + _th("after", trail_tip + "After: to the right of the line.")
+            + _th("ringing", "The same ringing measure on the one pulse on grey.")
+            + _th("echo", "Largest disturbance 15 to 25 pixels from the pulse.")
             + "</tr>")
-    rows = []
+    rows, footnotes = [], []
     for i, c in enumerate(captures):
         cells = []
         for pid, _ in _PULSES:
             r = _pulse(c, pid) or {}
             cells.append(_td(_num(r.get("fwhm_ns"), "{:.0f}", " ns")))
+        grid = _g(c, "pulse_response", "grid_lines", default={})
+        for key in ("ringing_before_pct", "ringing_after_pct"):
+            cells.append(_td(_pct(grid.get(key)), "ringing_2t_pct", grid.get(key)))
+        for key in ("trail_before_pct", "trail_after_pct"):
+            cells.append(_td(_num(grid.get(key), "{:.2f}", "%")))
+        if c.get("pulse_response") and grid.get("status") != "ok":
+            footnotes.append(f"{_e(_label(c))}: too few grid lines are in the picture; "
+                             "the pulse on grey gives the ringing figure.")
         wog = _pulse(c, "PULSE_WOG") or {}
         summary = _g(c, "pulse_response", "summary", default={})
         clipper = summary.get("black_clipper_present")
@@ -1001,11 +1022,26 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
                       + ("removed: black clipper" if clipper else "kept") + ")</span>")
         rows.append(
             f"<tr>{_name_td(c, i)}{''.join(cells)}"
-            + _td(_pct(wog.get("max_ringing_pct")), "ringing_2t_pct",
-                  wog.get("max_ringing_pct"))
+            + _td(_pct(wog.get("ringing_pct")), "ringing_2t_pct", wog.get("ringing_pct"))
             + _td(_pct(wog.get("echo_pct")))
             + _td(under, level="warn" if clipper else None)
             + "</tr>")
+
+    # the pooled grid line, magnified so that the base of the line fills the chart
+    half = 12
+    datasets = []
+    for i, c in enumerate(captures):
+        prof = _g(c, "pulse_response", "grid_lines", "profile_pct")
+        mid = (len(prof) - 1) // 2 if prof else 0
+        pts = [{"x": round(d * NS_PER_PX),
+                "y": round(prof[mid + d], 2) if prof and 0 <= mid + d < len(prof) else None}
+               for d in range(-half, half + 1)]
+        datasets.append(_dataset(c, i, pts))
+    grid_chart = _chart("chart-grid-line", "Grid line, pooled, foot of the line magnified",
+                        "Time from the centre of the line (ns)", "Level (% of line depth)",
+                        datasets, x_unit=" ns", y_unit="%", y_digits=2,
+                        ref_lines=[(0.0, "")], y_min=-3.0, y_max=6.0,
+                        markers=True)
     charts = []
     half = 8
     for pid, name in _PULSES:
@@ -1022,16 +1058,29 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
                              ref_lines=[(0.0, ""), (100.0, "")], cls="third",
                              y_min=-20.0, y_max=110.0, markers=True))
     charts = [x for x in charts if x]
-    chart_html = (_series_key(captures) + '<div class="chart-row">' + "".join(charts)
-                  + "</div>") if charts else ""
+    chart_html = (_series_key(captures) + grid_chart
+                  + ('<div class="chart-row">' + "".join(charts) + "</div>" if charts else "")
+                  ) if charts or grid_chart else ""
+    notes = "".join(f'<p class="legend">{n}</p>' for n in footnotes)
+    legend = (
+        '<p class="legend">A 2T line never crosses its own background: beside it the level '
+        "only returns to the background, and a line that is merely wide is not ringing. "
+        "Ringing does cross it, which is what the two ringing columns measure. The first "
+        "chart below shows the foot of the pooled line: the line itself rises to 100%, off "
+        "the top of the chart, 0% is the background, and anything below 0% is ringing. "
+        "These lines carry almost "
+        "nothing above 4 MHz, so they do not provoke ringing at the very top of the band; the "
+        "ripple some captures show beside the bottom of the frequency wedge (section 1) is of "
+        "that kind and is not measured here.</p>")
     return _section(
         "transient", 6, "Transient response",
-        "The chart carries three narrow (2T) pulses. Their width shows how sharp an edge "
-        "stays; ringing beside them is the mark of sharpening or of a steep filter. The "
-        "pulse on grey is the cleanest of the three because neither side of it can be "
-        "clipped. Each profile is drawn as a percentage of its own height and lined up on its "
-        "highest sample, so an offset of half a sample between captures means nothing.",
-        _table(head, rows)
+        "The chart's grid lines and its three pulse cells are narrow (2T) pulses. Their "
+        "width shows how sharp an edge stays; ringing beside them is the mark of sharpening "
+        "or of a steep filter. Ringing is measured on the grid lines, pooled over several, "
+        "because neither side of a grid line can be clipped. Each pulse profile is drawn as "
+        "a percentage of its own height and lined up on its highest sample, so an offset of "
+        "half a sample between captures means nothing.",
+        _table(head, rows) + notes + legend
         + _figures(captures, "_overview_pulses.png",
                    "2T pulses as captured (3x): on grey, on black, on white", "strip")
         + chart_html)
@@ -1281,6 +1330,30 @@ def render_appendix(captures: List[Dict[str, Any]]) -> str:
             + render_bands() + render_sampling(captures) + "</section>")
 
 
+def render_measures() -> str:
+    """The last appendix: what each unit in the report means, with one
+    row of pictures drawn from the ideal chart."""
+    import tp_explain
+    try:
+        pictures = tp_explain.figures()
+    except Exception:                   # the text still stands without them
+        pictures = {}
+    parts = []
+    for entry in tp_explain.EXPLAINERS:
+        figs = "".join(
+            f'<figure class="explain"><img src="{url}" alt="{_e(label)}">'
+            f"<figcaption>{_e(label)}</figcaption></figure>"
+            for label, url in pictures.get(entry["id"], []))
+        row = (f'<div class="figs"><div class="figs-title">{_e(entry["caption"])}</div>'
+               f'<div class="figs-row">{figs}</div></div>') if figs else ""
+        parts.append(f'<h3 id="measure-{entry["id"]}">{_e(entry["title"])}</h3>'
+                     + "".join(f'<p class="legend">{t}</p>' for t in entry["text"]) + row)
+    return ('<section id="measures"><h2>Appendix: reading the measures</h2>'
+            '<p class="intro">What the units in this report mean. Each picture row is '
+            "drawn from the ideal chart, with a known amount of the thing being measured "
+            "applied to it.</p>" + "".join(parts) + "</section>")
+
+
 # =====================================================================
 # page
 # =====================================================================
@@ -1355,6 +1428,9 @@ figure.chart.third .canvas-wrap { height: 250px; }
 /* Crops of fine stripes are shown at their own size: a pixelated image
    scaled by a fraction draws a pattern that is not in the capture. The
    two that are scaled down are smoothed instead. */
+.figs-row figure.explain { width: min-content; }
+.figs-row figure.explain img { max-width: none; }
+.figs-row figure.explain figcaption { white-space: normal; }
 .figs-row figure.tall img { max-height: 520px; width: auto; image-rendering: auto; }
 .figs-row figure.wide img { max-width: 720px; image-rendering: auto; }
 .figs-row figure.ideal { border-style: dashed; }
@@ -1574,7 +1650,7 @@ _SECTIONS = [("glance", "At a glance"), ("resolution", "1 Luma resolution"),
              ("colour", "4 Colour"), ("chroma", "5 Chroma resolution, Y/C timing"),
              ("transient", "6 Transient response"), ("vertical", "7 Vertical resolution"),
              ("position", "8 Picture position"), ("decoder", "9 Decoder guess"),
-             ("appendix", "Appendix")]
+             ("appendix", "Appendix"), ("measures", "Reading the measures")]
 
 
 def render_page(captures: List[Dict[str, Any]]) -> str:
@@ -1590,7 +1666,7 @@ def render_page(captures: List[Dict[str, Any]]) -> str:
         render_glance(captures), render_resolution(captures), render_levels(captures),
         render_yc(captures), render_colour(captures), render_chroma_resolution(captures),
         render_transient(captures), render_vertical(captures), render_position(captures),
-        render_decoder(captures), render_appendix(captures)))
+        render_decoder(captures), render_appendix(captures), render_measures()))
     present = [(sid, name) for sid, name in _SECTIONS if f'<section id="{sid}">' in body]
     toc = "".join(f'<a href="#{sid}">{_e(name)}</a>' for sid, name in present)
     n = len(captures)

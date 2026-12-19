@@ -80,7 +80,7 @@ def _fill_box_yuv422(
 
 def _line_profile(n: int, center: float) -> np.ndarray:
     """Darkness (0..1) across a grid line centred at a sub-pixel position:
-    a sin^2 dip with the chart's 168 ns half-amplitude width."""
+    a sin^2 dip with the chart's 250 ns (2T) half-amplitude width."""
     fwhm = tp_chart.GRID_LINE_FWHM_PX
     d = np.abs(np.arange(n, dtype=np.float64) - center)
     return np.where(d < fwhm, np.cos(np.pi / 2.0 * d / fwhm) ** 2, 0.0)

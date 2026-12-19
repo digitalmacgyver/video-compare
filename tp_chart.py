@@ -92,7 +92,7 @@ GRID_X0 = 2.37
 GRID_PITCH_X = 59.47
 GRID_Y0 = -0.5
 GRID_PITCH_Y = 54.0
-GRID_LINE_FWHM_PX = 2.3      # 168 ns line at 13.5 MHz
+GRID_LINE_FWHM_PX = 3.375    # a 2T line: 250 ns at 13.5 MHz, as every source measures
 # Horizontal grid lines are vertically soft: darkness (0 = grey, 1 =
 # black) of the rows at 0.5, 1.5 and 2.5 lines from the line centre.
 GRID_HLINE_PROFILE = (0.93, 0.51, 0.08)
@@ -819,23 +819,29 @@ PLUGE_REGIONS = _pluge_regions()
 #   (5,12): narrow black pulse on a white background.
 #   (6,12): narrow white pulse on a 20% grey background.
 #
-# Each pulse is a sin^2-shaped 2T pulse (200 ns, FWHM 2.7 px) at
-# x = 685.9. The three backgrounds abut with no grid line between them
-# and run from x = 657.5 to 715.9.
+# Each pulse is sin^2-shaped, centred at x = 685.9. On white and on
+# grey it is 250 ns wide at half height (3.4 px), like the grid lines; on
+# black every source, the DVD version included, measures 205 ns (2.8 px).
+# The three backgrounds abut with no grid line between them and run
+# from x = 657.5 to 715.9.
 #
 # They test transient response (pulse width), ringing and overshoot,
 # echoes, and, on the black background, whether the equipment clamps
 # undershoots at black ("black clipper").
 
-NTSC_PULSE_2T_FWHM_PX = 2.7  # 200 ns FWHM @ 13.5 MHz
+NTSC_PULSE_2T_FWHM_PX = 3.375          # 250 ns
+NTSC_PULSE_ON_BLACK_FWHM_PX = 2.77     # 205 ns
 PULSE_CENTER_X = 685.93
 PULSE_CELL_X = (657.5, 715.9)
 
 _PULSE_RAW = [
-    # (id,        kind,                   row, bg_y10,            peak_y10,  polarity)
-    ("PULSE_WOB", "pulse_white_on_black", 4,   BLACK_Y10,         WHITE_Y10, +1),
-    ("PULSE_BOW", "pulse_black_on_white", 5,   WHITE_Y10,         BLACK_Y10, -1),
-    ("PULSE_WOG", "pulse_white_on_grey",  6,   GRAY_IDEAL_Y10[0], WHITE_Y10, +1),
+    # (id,        kind,                   row, bg_y10,            peak_y10,  polarity, fwhm)
+    ("PULSE_WOB", "pulse_white_on_black", 4,   BLACK_Y10,         WHITE_Y10, +1,
+     NTSC_PULSE_ON_BLACK_FWHM_PX),
+    ("PULSE_BOW", "pulse_black_on_white", 5,   WHITE_Y10,         BLACK_Y10, -1,
+     NTSC_PULSE_2T_FWHM_PX),
+    ("PULSE_WOG", "pulse_white_on_grey",  6,   GRAY_IDEAL_Y10[0], WHITE_Y10, +1,
+     NTSC_PULSE_2T_FWHM_PX),
 ]
 
 PULSE_REGIONS = [
@@ -848,7 +854,7 @@ PULSE_REGIONS = [
         "pulse_peak_y10":  float(peak),
         "pulse_polarity":  int(pol),
         "pulse_center_xy": (PULSE_CENTER_X, int(grid_y(row - 1) + 0.5) + 27),
-        "pulse_fwhm_px":   NTSC_PULSE_2T_FWHM_PX,
+        "pulse_fwhm_px":   fwhm,
         # Sample window: a horizontal strip centred on the pulse, 52 px
         # wide and 20 lines tall (averaged vertically for noise).
         "sample_strip":    {
@@ -858,7 +864,22 @@ PULSE_REGIONS = [
             "height": 20,
         },
     }
-    for rid, kind, row, bg, peak, pol in _PULSE_RAW
+    for rid, kind, row, bg, peak, pol, fwhm in _PULSE_RAW
+]
+
+
+# Vertical grid-line segments with plain grey for 25 px either side, as
+# (grid line k, first row, last row). Every grid line is a black 2T
+# pulse on grey, so each segment is one more copy of the ringing test,
+# and unlike the pulses on black and on white neither side of it can be
+# clipped. Chosen on real captures and on the DVD version: most of the
+# grid has a label, a numeral or another pattern within that distance.
+# Line 9 beside the frequency wedge is left out: the wedge is 22 px
+# away there and its own ringing reaches the line.
+RINGING_GRID_SEGMENTS = [
+    (3, 117, 134), (3, 136, 153), (11, 136, 153),
+    (3, 333, 350), (3, 352, 369), (9, 352, 369),
+    (11, 333, 350), (11, 352, 369),
 ]
 
 

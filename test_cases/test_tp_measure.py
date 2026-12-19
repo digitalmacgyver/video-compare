@@ -863,6 +863,118 @@ def test_measure_end_to_end_layout_and_secondary_measurements(tmp_dir):
         assert abs(burst["amplitude_pct"] - 100.0) < 3.0, burst
 
 
+# ---- ringing beside the 2T lines -------------------------------------
+
+def _ideal_luma():
+    return tp_synthesize.synthesize(720, 486)[0].astype(np.float64)
+
+
+def _filter_rows(Y, taps):
+    """Convolve every row with `taps` given as {delay_px: weight}."""
+    out = np.zeros_like(Y)
+    for delay, weight in taps.items():
+        out += weight * np.roll(Y, delay, axis=1)
+    return out
+
+
+def test_grid_line_ringing_is_nothing_on_the_ideal_chart():
+    pr = tp_measure.measure_pulse_response(_ideal_luma(), None, None, _IDENT)
+    grid = pr["grid_lines"]
+    assert grid["status"] == "ok"
+    assert grid["segments_used"] == len(tp_chart.RINGING_GRID_SEGMENTS)
+    assert len(grid["profile_pct"]) == 2 * tp_measure.RING_HALF_PX + 1
+    assert abs(grid["profile_pct"][tp_measure.RING_HALF_PX] - 100.0) < 0.01
+    assert grid["ringing_pct"] < 0.8, grid["ringing_pct"]
+    assert max(grid["trail_before_pct"], grid["trail_after_pct"]) < 0.3
+    for r in pr["regions"]:
+        assert r["ringing_pct"] < 0.5, (r["id"], r["ringing_pct"])
+    assert pr["summary"]["ringing_source"] == "grid_lines"
+    assert pr["summary"]["ringing_pct"] == grid["ringing_pct"]
+
+
+def test_a_wide_line_is_not_ringing():
+    """The skirt of a softened line has the sign of the line. Reading
+    the largest deviation near the line called that ringing."""
+    from scipy.ndimage import gaussian_filter1d
+    pr = tp_measure.measure_pulse_response(
+        gaussian_filter1d(_ideal_luma(), 1.5, axis=1), None, None, _IDENT)
+    assert pr["summary"]["wog_fwhm_ns"] > 320.0          # clearly wider
+    assert pr["grid_lines"]["ringing_pct"] < 0.3
+    for r in pr["regions"]:
+        assert r["ringing_pct"] < 0.3, (r["id"], r["ringing_pct"])
+
+
+def test_sharpening_rings_on_both_sides_and_a_black_clipper_hides_it():
+    from scipy.ndimage import gaussian_filter1d
+    Y = _ideal_luma()
+    sharp = Y + 0.5 * (Y - gaussian_filter1d(Y, 2.0, axis=1))
+    pr = tp_measure.measure_pulse_response(sharp, None, None, _IDENT)
+    grid = pr["grid_lines"]
+    assert grid["ringing_before_pct"] > 4.0 and grid["ringing_after_pct"] > 4.0
+    assert abs(grid["ringing_before_pct"] - grid["ringing_after_pct"]) < 1.0
+    assert pr["summary"]["black_clipper_present"] is False
+    assert pr["summary"]["wob_undershoot_pct"] > 4.0
+
+    clipped = tp_measure.measure_pulse_response(
+        np.maximum(sharp, tp_chart.BLACK_Y10), None, None, _IDENT)
+    assert clipped["summary"]["black_clipper_present"] is True
+    assert clipped["summary"]["wob_undershoot_pct"] < 1.0
+    # the grid lines sit on grey: a clip at black does not hide their ringing
+    assert clipped["grid_lines"]["ringing_after_pct"] > 4.0
+
+
+def test_ringing_after_the_line_is_told_from_ringing_before_it():
+    # -4% five pixels after every sample, +2% seven after: a causal ring
+    Y = _filter_rows(_ideal_luma(), {0: 1.0, 5: -0.04, 7: 0.02})
+    grid = tp_measure.measure_grid_line_ringing(Y, _IDENT)
+    assert 2.5 < grid["ringing_after_pct"] < 5.0, grid["ringing_after_pct"]
+    assert grid["ringing_before_pct"] < 0.5
+    assert grid["ringing_pct"] == grid["ringing_after_pct"]
+
+
+def test_a_trail_is_reported_apart_from_ringing():
+    # a faint smear of the same sign as the line, 6 to 12 pixels after it
+    taps = {0: 1.0}
+    taps.update({d: 0.003 for d in range(6, 13)})
+    grid = tp_measure.measure_grid_line_ringing(_filter_rows(_ideal_luma(), taps), _IDENT)
+    assert grid["trail_after_pct"] > 0.5, grid["trail_after_pct"]
+    assert grid["trail_before_pct"] < 0.2
+    assert grid["ringing_pct"] < 0.8
+
+
+def test_grid_segments_outside_the_picture_are_left_out():
+    Y = _ideal_luma()
+    lost = {"top": 0, "bottom": 0}
+    px = {"left": 0, "right": 0}
+
+    def raster(y0, y1):
+        return {"valid_box": {"x0": 0.0, "x1": 719.0, "y0": float(y0), "y1": float(y1)},
+                "lines_lost": dict(lost), "px_lost": dict(px)}
+
+    part = tp_measure.measure_grid_line_ringing(Y, _IDENT, raster(0, 351))
+    inside = [seg for seg in tp_chart.RINGING_GRID_SEGMENTS if seg[2] <= 351]
+    assert 0 < len(inside) < len(tp_chart.RINGING_GRID_SEGMENTS)
+    assert part["status"] == "ok" and part["segments_used"] == len(inside)
+
+    few = tp_measure.measure_pulse_response(Y, None, None, _IDENT, raster(100, 345))
+    assert few["grid_lines"]["status"] == "not_measured"
+    assert "ringing_pct" not in few["grid_lines"]
+    assert few["summary"]["ringing_source"] == "pulse_on_grey"
+    assert few["summary"]["ringing_pct"] == few["summary"]["wog_ringing_pct"]
+
+
+def test_ringing_grid_segments_have_plain_grey_either_side():
+    Y = _ideal_luma()
+    grey = float(np.median(Y))
+    for k, y0, y1 in tp_chart.RINGING_GRID_SEGMENTS:
+        cx = int(round(tp_chart.grid_x(k)))
+        band = Y[y0:y1 + 1]
+        reach = tp_measure.RING_HALF_PX + 9        # the samples the measure reads
+        for side in (band[:, cx - reach:cx - 4], band[:, cx + 5:cx + reach + 1]):
+            assert np.abs(side - grey).max() < 2.0, (k, y0, y1)
+        assert band[:, cx].max() < grey - 300.0, (k, y0, y1)
+
+
 TESTS_TMPDIR = [
     test_extract_frame_yuv422p10le_720x486,
     test_extract_pad_720x480_dvd_like,
@@ -878,6 +990,13 @@ TESTS_TMPDIR = [
     test_extract_frames_reads_consecutive_frames,
 ]
 TESTS_NO_TMPDIR = [
+    test_grid_line_ringing_is_nothing_on_the_ideal_chart,
+    test_a_wide_line_is_not_ringing,
+    test_sharpening_rings_on_both_sides_and_a_black_clipper_hides_it,
+    test_ringing_after_the_line_is_told_from_ringing_before_it,
+    test_a_trail_is_reported_apart_from_ringing,
+    test_grid_segments_outside_the_picture_are_left_out,
+    test_ringing_grid_segments_have_plain_grey_either_side,
     test_pad_to_486_centers_when_no_chart_found,
     test_pad_to_486_places_chart_rows_on_chart_rows,
     test_landmark_cross_check_flags_disagreement,

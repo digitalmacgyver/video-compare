@@ -169,10 +169,12 @@ The report has no overall score. It opens with an at-a-glance table, one row per
 3. **Y/C separation:** cross-color on still and moving patterns, luma lost near the subcarrier, dot crawl and hanging dots.
 4. **Color accuracy:** saturation, hue, the error left after those are corrected, and chroma clipping.
 5. **Chroma resolution and Y/C timing:** chroma response at 0.5 / 1.0 / 1.5 MHz and the Y/C delay in nanoseconds.
-6. **Transient response:** 2T pulse width, ringing and echo.
+6. **Transient response:** 2T pulse width, and ringing beside the chart's grid lines (pooled over several, before and after the line) with the fainter trail further out.
 7. **Vertical resolution:** the 100 / 200 / 300 TVL bursts.
 8. **Picture position and active area:** where the chart sits and how many lines or pixels are missing at each edge. This is reported as fact and never graded: a capture that drops three lines is described as such and measured on the picture that is there.
 9. **Decoder guess:** notch, 2D comb, 3D comb or component, inferred from section 3.
+
+The report ends with an appendix that explains each unit it uses (dB, MHz and TV lines, IRE, RMS, nanoseconds, degrees of hue, ringing as a percentage), each with a row of pictures drawn from the ideal chart: for example the same burst at 0, -3 and -6 dB.
 
 Everything after the levels is measured relative to the capture's own levels, so one gain error is counted once. Supported sources are 720x486 and 720x480, including the DVD version of the chart.
 
@@ -186,6 +188,7 @@ Everything after the levels is measured relative to the capture's own levels, so
 | `tp_freq.py` | Luma resolution, chroma resolution and Y/C delay, vertical resolution |
 | `tp_artifacts.py`, `tp_classify.py` | Y/C separation and the decoder guess |
 | `tp_tolerances.py` | The one table of tolerance bands that mark figures in the report |
+| `tp_explain.py` | What each unit in the report means, with example pictures drawn from the ideal chart |
 | `tp_chart.py`, `tp_synthesize.py` | Chart definition and the ideal chart (`tp_synthesize.py --output ideal.png`) |
 | `tp_register.py` | Fiducial marks and an independent check on the located position |
 | `tp_calibrate.py` | Interactive pixel inspector for calibrating chart coordinates (needs matplotlib) |
