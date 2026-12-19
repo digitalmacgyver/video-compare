@@ -3860,6 +3860,132 @@ def _get_luma_scale(c: Dict[str, Any]):
     return tp_measure.fit_gray_ramp(c.get("grays") or [])
 
 
+def _get_level_diagnosis(c: Dict[str, Any]):
+    """Pre-computed level_diagnosis block, or recompute it from the tartan and
+    gray patches for older JSONs that lack the field."""
+    diag = c.get("level_diagnosis")
+    if diag is not None:
+        return diag
+    import tp_measure
+    return tp_measure.diagnose_levels(c.get("tartan") or [], c.get("grays") or [])
+
+
+_MATRIX_LABELS = {
+    "rec601": "Rec.601",
+    "conv_601_to_709": "601→709 conversion",
+    "conv_709_to_601": "709→601 conversion",
+}
+# Thresholds for the level-diagnosis verdict.
+_LEVEL_DB_TOL = 0.2          # |gain| below this is "nominal" (~2.3 %)
+_LEVEL_HUE_TOL_DEG = 1.5
+_LEVEL_UNRELIABLE_RMS = 10.0  # 10-bit codes; no simple model fits above this
+
+
+def _level_findings(diag: Dict[str, Any]) -> List[str]:
+    """Plain-language findings (HTML snippets) for one capture's diagnosis."""
+    luma, chroma, matrix, gamma = (diag["luma"], diag["chroma"],
+                                   diag["matrix"], diag.get("gamma"))
+    rms = matrix["rms_yuv"]
+    best = matrix["best"]
+    if best != "rec601" and rms["rec601"] > 8.0 and rms[best] < 0.67 * rms["rec601"]:
+        return [f"<span class='bad'>colour-matrix mismatch: "
+                f"{_MATRIX_LABELS[best]} applied</span>"]
+    if luma["rms"] > _LEVEL_UNRELIABLE_RMS or chroma["rms"] > 1.5 * _LEVEL_UNRELIABLE_RMS:
+        return ["<span class='bad'>patches inconsistent</span>"
+                "<div class='small'>no gain / matrix model fits — check "
+                "registration or clipping before trusting the gains</div>"]
+    out = []
+    if (gamma and abs(gamma["exponent"] - 1.0) > 0.03 and gamma["rms_linear"] > 2.0
+            and gamma["rms_power_law"] < 0.5 * gamma["rms_linear"]):
+        out.append(f"<span class='warn'>transfer-curve (gamma) error, "
+                   f"exponent {gamma['exponent']:.2f}</span>")
+    l_db, c_db = luma["gain_db"], chroma["gain_db"]
+    l_off = l_db is not None and abs(l_db) >= _LEVEL_DB_TOL
+    c_off = c_db is not None and abs(c_db) >= _LEVEL_DB_TOL
+    if l_off and c_off and abs(l_db - c_db) < _LEVEL_DB_TOL:
+        out.append(f"<span class='warn'>overall video gain {l_db:+.2f} dB</span>"
+                   f"<div class='small'>luma and chroma move together — input "
+                   f"level / termination; correct by {-l_db:+.2f} dB</div>")
+    else:
+        if l_off:
+            out.append(f"<span class='warn'>luma gain {l_db:+.2f} dB</span>"
+                       f"<div class='small'>"
+                       f"{'chroma unaffected — luma path only; ' if not c_off else ''}"
+                       f"correct by {-l_db:+.2f} dB</div>")
+        if c_off:
+            out.append(f"<span class='warn'>chroma gain {c_db:+.2f} dB</span>"
+                       f"<div class='small'>saturation "
+                       f"{chroma['gain'] * 100:.0f}% of ideal</div>")
+    if abs(chroma["hue_deg"]) >= _LEVEL_HUE_TOL_DEG:
+        out.append(f"<span class='warn'>hue rotated {chroma['hue_deg']:+.1f}°</span>")
+    if abs(luma["offset_at_black_y10"]) >= 8.0:
+        out.append(f"<span class='warn'>black level "
+                   f"{luma['offset_at_black_y10']:+.0f} codes</span>")
+    return out or ["<span class='ok'>levels nominal</span>"]
+
+
+def _render_level_diagnosis_table(captures: List[Dict[str, Any]]) -> str:
+    def _db_cell(db):
+        if db is None:
+            return "<td class='muted'>—</td>"
+        cls = "ok" if abs(db) < _LEVEL_DB_TOL else "warn" if abs(db) < 1.0 else "bad"
+        return f"<td><span class='{cls}'>{db:+.2f}</span></td>"
+
+    rows = []
+    for c in captures:
+        cap_name = _basename(c["_meta"]["capture"])
+        diag = _get_level_diagnosis(c)
+        if diag is None:
+            rows.append(f"<tr><td>{_h.escape(cap_name)}</td>"
+                        f"<td colspan='7' class='muted'>insufficient patch data</td></tr>")
+            continue
+        luma, chroma, matrix, gamma = (diag["luma"], diag["chroma"],
+                                       diag["matrix"], diag.get("gamma"))
+        rms = matrix["rms_yuv"]
+        matrix_cell = " / ".join(
+            (f"<b>{rms[k]:.1f}</b>" if k == matrix["best"] else f"{rms[k]:.1f}")
+            for k in ("rec601", "conv_601_to_709", "conv_709_to_601"))
+        gamma_cell = "—" if not gamma else f"{gamma['exponent']:.3f}"
+        rows.append(
+            f"<tr><td>{_h.escape(cap_name)}</td>"
+            + _db_cell(luma["gain_db"])
+            + _db_cell(chroma["gain_db"])
+            + f"<td>{chroma['hue_deg']:+.2f}</td>"
+            f"<td>{luma['offset_at_black_y10']:+.1f}</td>"
+            f"<td>{gamma_cell}</td>"
+            f"<td class='muted'>{matrix_cell}</td>"
+            f"<td>{''.join(f'<div>{f}</div>' for f in _level_findings(diag))}</td></tr>"
+        )
+    return f"""
+  <h3>Level diagnosis — gain vs. matrix vs. gamma</h3>
+  <p class="legend">
+    Uses the 4 gray steps <i>and</i> the 8 tartan colour patches to say
+    <b>why</b> levels are off. Luma gain/offset is fitted across all patches;
+    chroma is fitted as one complex gain (saturation + hue rotation). Each
+    colour-matrix hypothesis gets its own free gain fit, so a simple gain
+    error cannot pass for a Rec.601/709 mix-up, and a power-law fit of the
+    gray ramp separates a transfer-curve error from a gain error.
+  </p>
+  <table class="data luma-table level-diagnosis">
+    <thead>
+      <tr>
+        {_th("Capture", "Capture file name.")}
+        {_th("Luma gain (dB)", "20·log10 of the luma slope fitted across the gray steps plus the colour patches. 0 dB = unity; −0.9 dB ≈ 10% low.")}
+        {_th("Chroma gain (dB)", "Magnitude of the best-fit complex gain mapping ideal (Cb, Cr) onto measured, across the colour patches. 0 dB = ideal saturation.")}
+        {_th("Hue (°)", "Angle of the same complex chroma gain: a global rotation of the Cb/Cr plane, i.e. a hue / subcarrier-phase error.")}
+        {_th("Black offset", "Where the luma fit lands at chart black, minus 64 (10-bit codes). Non-zero means a black-level / setup offset rather than gain.")}
+        {_th("Gamma exp.", "Exponent of a power-law fit of the gray ramp about black. 1.000 = linear transfer; only meaningful when black offset is near zero.")}
+        {_th("Matrix RMS 601 / 601→709 / 709→601", "YUV RMS residual (10-bit codes) of the colour patches under each colour-matrix hypothesis, after that hypothesis's own best gain fit. Lowest (bold) wins.")}
+        {_th("Diagnosis", "Plain-language reading of the columns to the left, with the correction to apply where one exists.")}
+      </tr>
+    </thead>
+    <tbody>
+{''.join(rows)}
+    </tbody>
+  </table>
+"""
+
+
 def render_luma_scale_analysis(captures: List[Dict[str, Any]]) -> str:
     rows = []
     for c in captures:
@@ -3928,6 +4054,7 @@ def render_luma_scale_analysis(captures: List[Dict[str, Any]]) -> str:
 {''.join(rows)}
     </tbody>
   </table>
+{_render_level_diagnosis_table(captures)}
 </section>
 """
 

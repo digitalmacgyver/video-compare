@@ -72,6 +72,47 @@ def test_render_tartan_deltas_contains_swatches_and_deltas():
     assert ">cap<" in html
 
 
+def _level_capture(tag, transform):
+    import tp_chart
+    c = _make_capture_json(tag)
+    c["tartan"] = []
+    for r in tp_chart.TARTAN_REGIONS:
+        e = r["expected"]
+        ideal = (e["y10"], e["u10"], e["v10"])
+        c["tartan"].append({"id": r["id"], "name": r["name"],
+                            "ideal_yuv10": list(ideal),
+                            "measured_yuv10": list(transform(ideal))})
+    c["grays"] = [{"id": f"G{i + 1}", "ideal_y10": y,
+                   "measured_y10": transform((y, 512.0, 512.0))[0]}
+                  for i, y in enumerate(tp_chart.GRAY_IDEAL_Y10)]
+    return c
+
+
+def test_render_level_diagnosis_distinguishes_causes():
+    import tp_measure
+    clean = _level_capture("clean", lambda p: p)
+    luma = _level_capture("lumalow", lambda p: (64 + 0.905 * (p[0] - 64), p[1], p[2]))
+    both = _level_capture("bothlow", lambda p: (
+        64 + 0.9 * (p[0] - 64), 512 + 0.9 * (p[1] - 512), 512 + 0.9 * (p[2] - 512)))
+    m709 = _level_capture("m709", lambda p: tp_measure._convert_matrix(
+        p, tp_measure._KR_KB_601, tp_measure._KR_KB_709))
+    # None of these carry a precomputed block: exercises the old-JSON fallback.
+    html = tp_compare.render_luma_scale_analysis([clean, luma, both, m709])
+    assert "Level diagnosis" in html
+    rows = {tag: html.split(f"{tag}.mov")[-1].split("</tr>")[0]
+            for tag in ("clean", "lumalow", "bothlow", "m709")}
+    assert "levels nominal" in rows["clean"]
+    assert "luma gain -0.87 dB" in rows["lumalow"]
+    assert "chroma unaffected" in rows["lumalow"]
+    assert "correct by +0.87 dB" in rows["lumalow"]
+    assert "overall video gain -0.92 dB" in rows["bothlow"]
+    assert "colour-matrix mismatch" in rows["m709"]
+    assert "601→709" in rows["m709"]
+    # The stock fixture has 1 colour patch: degrade gracefully.
+    html = tp_compare.render_luma_scale_analysis([_make_capture_json("thin")])
+    assert "insufficient patch data" in html
+
+
 def test_render_luma_scale_analysis_reports_gain_and_pedestal_residuals():
     # Capture A: nearly-perfect (linear residual near zero, gain ~ 1.0)
     a = _make_capture_json("alpha")
@@ -1274,6 +1315,7 @@ TESTS_NO_TMPDIR = [
     test_render_tartan_deltas_contains_swatches_and_deltas,
     test_render_gray_deltas_contains_table_and_chart_data,
     test_render_luma_scale_analysis_reports_gain_and_pedestal_residuals,
+    test_render_level_diagnosis_distinguishes_causes,
     test_render_geometry_section_includes_picture_box_and_clip_status,
     test_render_geometry_section_shows_clip_when_apex_invisible,
     test_render_page_includes_geometry_section,

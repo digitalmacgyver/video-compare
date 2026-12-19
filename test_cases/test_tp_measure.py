@@ -165,6 +165,9 @@ def test_measure_end_to_end_zero_deltas(tmp_dir):
         assert abs(g["delta_y10"]) < 2.0, g
     # The luma_scale block should be present with sensible identity-ish values.
     assert "luma_scale" in data and data["luma_scale"] is not None
+    ld = data["level_diagnosis"]
+    assert ld["matrix"]["best"] == "rec601"
+    assert abs(ld["luma"]["gain_db"]) < 0.1 and abs(ld["chroma"]["gain_db"]) < 0.2
     ls = data["luma_scale"]
     for key in ("slope", "intercept", "gain_pct_loss",
                 "predicted_y10_at_black", "predicted_y10_at_white",
@@ -190,6 +193,80 @@ def test_fit_gray_ramp_unit_pure_gain_signature():
     # Pedestal hypotheses should fit much worse than the linear model.
     assert fit["rms_pedestal_a"] > 10 * fit["rms_linear"]
     assert fit["rms_pedestal_b"] > 10 * fit["rms_linear"]
+
+
+def _synthetic_patches(transform=lambda yuv: yuv):
+    """Tartan + gray patch records as tp_measure emits them, with `transform`
+    applied to each ideal (y, u, v) to produce the 'measured' value."""
+    tartan = []
+    for r in tp_chart.TARTAN_REGIONS:
+        e = r["expected"]
+        ideal = (e["y10"], e["u10"], e["v10"])
+        tartan.append({"id": r["id"], "ideal_yuv10": list(ideal),
+                       "measured_yuv10": list(transform(ideal))})
+    grays = []
+    for i, y in enumerate(tp_chart.GRAY_IDEAL_Y10):
+        grays.append({"id": f"G{i + 1}", "ideal_y10": y,
+                      "measured_y10": transform((y, 512.0, 512.0))[0]})
+    return tartan, grays
+
+
+def test_diagnose_levels_identity_is_nominal():
+    d = tp_measure.diagnose_levels(*_synthetic_patches())
+    assert abs(d["luma"]["gain_db"]) < 1e-6
+    assert abs(d["chroma"]["gain_db"]) < 1e-6
+    assert abs(d["chroma"]["hue_deg"]) < 1e-6
+    assert d["matrix"]["best"] == "rec601"
+    assert d["matrix"]["rms_yuv"]["rec601"] < 1e-6
+    assert abs(d["gamma"]["exponent"] - 1.0) < 1e-6
+
+
+def test_diagnose_levels_luma_only_gain():
+    # snellld-like: luma 0.905 about black, chroma untouched.
+    d = tp_measure.diagnose_levels(*_synthetic_patches(
+        lambda p: (64 + 0.905 * (p[0] - 64), p[1], p[2])))
+    assert abs(d["luma"]["gain"] - 0.905) < 1e-6
+    assert abs(d["luma"]["gain_db"] - (-0.867)) < 0.01
+    assert abs(d["luma"]["offset_at_black_y10"]) < 1e-6
+    assert abs(d["chroma"]["gain_db"]) < 1e-6
+    # A pure gain error must not be mistaken for a matrix or gamma error.
+    assert d["matrix"]["best"] == "rec601"
+    assert abs(d["gamma"]["exponent"] - 1.0) < 1e-6
+
+
+def test_diagnose_levels_chroma_gain_and_hue():
+    import cmath, math
+    rot = 1.2 * cmath.exp(1j * math.radians(5.0))
+
+    def xf(p):
+        z = complex(p[1] - 512, p[2] - 512) * rot
+        return (p[0], 512 + z.real, 512 + z.imag)
+    d = tp_measure.diagnose_levels(*_synthetic_patches(xf))
+    assert abs(d["chroma"]["gain"] - 1.2) < 1e-6
+    assert abs(d["chroma"]["hue_deg"] - 5.0) < 1e-6
+    assert abs(d["luma"]["gain_db"]) < 1e-6
+
+
+def test_diagnose_levels_detects_matrix_mismatch_despite_gain():
+    for name, src, dst in (
+            ("conv_601_to_709", tp_measure._KR_KB_601, tp_measure._KR_KB_709),
+            ("conv_709_to_601", tp_measure._KR_KB_709, tp_measure._KR_KB_601)):
+        def xf(p):
+            y, u, v = tp_measure._convert_matrix(p, src, dst)
+            return (64 + 0.9 * (y - 64), u, v)
+        d = tp_measure.diagnose_levels(*_synthetic_patches(xf))
+        assert d["matrix"]["best"] == name, d["matrix"]
+        assert d["matrix"]["rms_yuv"][name] < 1e-6
+        assert d["matrix"]["rms_yuv"]["rec601"] > 20
+
+
+def test_diagnose_levels_gamma_and_malformed():
+    d = tp_measure.diagnose_levels(*_synthetic_patches(
+        lambda p: (64 + 876 * ((p[0] - 64) / 876) ** 1.2, p[1], p[2])))
+    assert abs(d["gamma"]["exponent"] - 1.2) < 1e-6
+    assert d["gamma"]["rms_power_law"] < 0.1 * d["gamma"]["rms_linear"]
+    assert tp_measure.diagnose_levels([], []) is None
+    assert tp_measure.diagnose_levels(None, None) is None
 
 
 def test_fit_gray_ramp_returns_none_on_malformed_input():
@@ -400,6 +477,11 @@ TESTS_NO_TMPDIR = [
     test_pad_to_486_raises_on_oversized_height,
     test_fit_gray_ramp_unit_pure_gain_signature,
     test_fit_gray_ramp_returns_none_on_malformed_input,
+    test_diagnose_levels_identity_is_nominal,
+    test_diagnose_levels_luma_only_gain,
+    test_diagnose_levels_chroma_gain_and_hue,
+    test_diagnose_levels_detects_matrix_mismatch_despite_gain,
+    test_diagnose_levels_gamma_and_malformed,
     test_geometry_quality_ok_with_4_tris_cross_no_circle,
     test_geometry_quality_ok_when_circle_fits_poorly,
     test_geometry_quality_warn_when_residual_above_1px,

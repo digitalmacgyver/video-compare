@@ -262,6 +262,153 @@ def fit_gray_ramp(grays: list) -> Dict[str, Any]:
     }
 
 
+# --- Signal-level diagnosis (gain / matrix / gamma hypotheses) ---------------
+# Ported from the one-off sw2_analysis hypothesis test: given the tartan and
+# gray patch measurements, decide WHY levels are off rather than just by how
+# much. Everything is derived from the per-patch JSON fields, so tp_compare
+# can recompute it for older JSONs that lack the block.
+
+_KR_KB_601 = (0.299, 0.114)
+_KR_KB_709 = (0.2126, 0.0722)
+
+
+def _yuv10_to_rgb_norm(y10, u10, v10, kr_kb):
+    """Limited-range 10-bit YUV -> unclamped R'G'B' for the given matrix."""
+    kr, kb = kr_kb
+    kg = 1.0 - kr - kb
+    y = (y10 - tp_chart.BLACK_Y10) / tp_chart.Y_RANGE
+    cb = (u10 - tp_chart.CHROMA_CENTER) / 896.0
+    cr = (v10 - tp_chart.CHROMA_CENTER) / 896.0
+    r = y + 2.0 * (1.0 - kr) * cr
+    b = y + 2.0 * (1.0 - kb) * cb
+    g = (y - kr * r - kb * b) / kg
+    return r, g, b
+
+
+def _rgb_norm_to_yuv10(r, g, b, kr_kb):
+    kr, kb = kr_kb
+    y = kr * r + (1.0 - kr - kb) * g + kb * b
+    return (
+        tp_chart.BLACK_Y10 + tp_chart.Y_RANGE * y,
+        tp_chart.CHROMA_CENTER + 896.0 * 0.5 * (b - y) / (1.0 - kb),
+        tp_chart.CHROMA_CENTER + 896.0 * 0.5 * (r - y) / (1.0 - kr),
+    )
+
+
+def _convert_matrix(yuv10, src, dst):
+    """What a (mis)applied src->dst colour-matrix conversion does to a code
+    triple: decode with `src` coefficients, re-encode with `dst`."""
+    return _rgb_norm_to_yuv10(*_yuv10_to_rgb_norm(*yuv10, src), dst)
+
+
+def _fit_levels(pred_colors, meas_colors, gray_pairs):
+    """Best luma gain+offset and complex chroma gain mapping `pred` -> `meas`.
+
+    Luma uses the gray steps plus the colour patches; chroma uses the colour
+    patches only. Returns the fit plus the combined YUV RMS residual over the
+    colour patches (10-bit codes)."""
+    xs = np.array([p[0] for p in gray_pairs] + [p[0] for p in pred_colors])
+    ys = np.array([p[1] for p in gray_pairs] + [m[0] for m in meas_colors])
+    slope, intercept = np.polyfit(xs, ys, 1)
+    luma_res = ys - (slope * xs + intercept)
+    c0 = tp_chart.CHROMA_CENTER
+    zp = np.array([complex(p[1] - c0, p[2] - c0) for p in pred_colors])
+    zm = np.array([complex(m[1] - c0, m[2] - c0) for m in meas_colors])
+    c = np.sum(zm * np.conj(zp)) / np.sum(np.abs(zp) ** 2)
+    chroma_res = zm - c * zp
+    n_gray = len(gray_pairs)
+    rms_yuv = float(np.sqrt(np.mean(luma_res[n_gray:] ** 2
+                                    + np.abs(chroma_res) ** 2)))
+    return {
+        "slope": float(slope),
+        "intercept": float(intercept),
+        "luma_rms": float(np.sqrt(np.mean(luma_res ** 2))),
+        "chroma_gain": float(abs(c)),
+        "hue_deg": float(np.degrees(np.angle(c))),
+        "chroma_rms": float(np.sqrt(np.mean(np.abs(chroma_res) ** 2))),
+        "rms_yuv": rms_yuv,
+    }
+
+
+def _db(ratio):
+    return float(20.0 * np.log10(ratio)) if ratio > 0 else None
+
+
+def diagnose_levels(tartan: list, grays: list) -> Dict[str, Any]:
+    """Explain level errors from the tartan + gray patches.
+
+    Fits luma gain/offset (gray steps + colour patches) and a complex chroma
+    gain (saturation + hue rotation), then scores competing explanations:
+
+      matrix  - Rec.601 (correct) vs a 601->709 conversion vs a 709->601
+                conversion somewhere in the chain. Each hypothesis gets its
+                own free gain fit, so a plain gain error cannot masquerade as
+                a matrix error. Gray patches are matrix-invariant.
+      gamma   - power-law fit of the gray ramp about black; a transfer-curve
+                error bends the ramp, a gain error does not.
+
+    Returns a JSON-serializable dict, or None when there is too little data.
+    """
+    colors = [(t["ideal_yuv10"], t["measured_yuv10"]) for t in tartan or []
+              if t.get("ideal_yuv10") and t.get("measured_yuv10")
+              and not any(v != v for v in t["measured_yuv10"])]
+    gray_pairs = [(g["ideal_y10"], g["measured_y10"]) for g in grays or []
+                  if g.get("ideal_y10") is not None
+                  and g.get("measured_y10") is not None
+                  and g["measured_y10"] == g["measured_y10"]]
+    if len(colors) < 3 or len(gray_pairs) < 2:
+        return None
+    ideal = [c[0] for c in colors]
+    meas = [c[1] for c in colors]
+
+    hypotheses = {
+        "rec601": ideal,
+        "conv_601_to_709": [_convert_matrix(p, _KR_KB_601, _KR_KB_709) for p in ideal],
+        "conv_709_to_601": [_convert_matrix(p, _KR_KB_709, _KR_KB_601) for p in ideal],
+    }
+    fits = {k: _fit_levels(pred, meas, gray_pairs) for k, pred in hypotheses.items()}
+    base = fits["rec601"]
+    luma_db = _db(base["slope"])
+    chroma_db = _db(base["chroma_gain"])
+
+    # Gamma: (Y-black)/range measured = g * ideal^gamma, fitted in log-log.
+    gamma = None
+    gx = np.array([(p[0] - tp_chart.BLACK_Y10) / tp_chart.Y_RANGE for p in gray_pairs])
+    gy = np.array([(p[1] - tp_chart.BLACK_Y10) / tp_chart.Y_RANGE for p in gray_pairs])
+    if len(gray_pairs) >= 3 and np.all(gx > 0) and np.all(gy > 0):
+        exponent, log_g = np.polyfit(np.log(gx), np.log(gy), 1)
+        pred_pow = np.exp(log_g) * gx ** exponent
+        g_slope, g_int = np.polyfit(gx, gy, 1)
+        gamma = {
+            "exponent": float(exponent),
+            "rms_power_law": float(np.sqrt(np.mean((gy - pred_pow) ** 2)) * tp_chart.Y_RANGE),
+            "rms_linear": float(np.sqrt(np.mean((gy - (g_slope * gx + g_int)) ** 2)) * tp_chart.Y_RANGE),
+        }
+
+    return {
+        "n_color_patches": len(colors),
+        "n_gray_patches": len(gray_pairs),
+        "luma": {
+            "gain": base["slope"],
+            "gain_db": luma_db,
+            "offset_at_black_y10": base["slope"] * tp_chart.BLACK_Y10
+                                   + base["intercept"] - tp_chart.BLACK_Y10,
+            "rms": base["luma_rms"],
+        },
+        "chroma": {
+            "gain": base["chroma_gain"],
+            "gain_db": chroma_db,
+            "hue_deg": base["hue_deg"],
+            "rms": base["chroma_rms"],
+        },
+        "matrix": {
+            "rms_yuv": {k: f["rms_yuv"] for k, f in fits.items()},
+            "best": min(fits, key=lambda k: fits[k]["rms_yuv"]),
+        },
+        "gamma": gamma,
+    }
+
+
 def _ser_pt(p):
     if p is None:
         return None
@@ -1249,6 +1396,7 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
         "tartan": tartan,
         "grays": grays,
         "luma_scale": luma_scale,
+        "level_diagnosis": diagnose_levels(tartan, grays),
         "geometry": geometry_block,
         "frequency_response": stage3["frequency_response"],
         "artifacts":          stage3["artifacts"],
