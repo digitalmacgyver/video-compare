@@ -1,0 +1,88 @@
+I added some new documents to:
+
+/wintmp/analog_video/tp_compare/ref/
+
+Check the compositedecoder_wp_tp2_sections_explained.pdf for more explanation of how various sections of the pattern can be interpreted for decoder performance.
+
+Check tp2_description_updated_ntsc.txt for a potentially more up to date and NTSC oriented description of the various chart regions.
+
+Check the engineering_guide_* files for general information which may be relevant to us.
+
+Review this mateial and crosscheck it wiht out project plans and assumptions before going further on implementaiton to make sure we get any relevant input into those pplans and assumptions before going too far on implementation.
+
+--
+
+1. I want to add some more modular functionality to this project - so
+not to overwrite or change the fundamental tool we have in
+quality_report and cross_clip_report, but to use our overall
+architecture here to do some specific, purpose built analysis.
+
+Think about how to integrate these requirements into our existing
+project context here in the best way.
+
+2. The new requirements pertain to some analysis scripts which are
+comparing the performance of various video pipelines on a known,
+common, test signal. Therefore unlike other comparisons which use
+variuos CV metrics, we will be looking at very specific, detailed
+criteria, e.g. what is the color of pixel x, y; is shape Z present in
+region x1,y1->x2,y2, etc.
+
+3. As preparation, we'll be working with the famous Snell and Wilcox
+Test pattern card #2 for composite video. This pattern has numerous
+regions which test composite video decoders - putting strain/stress
+especially on regions where the underlying CVBS signal may have
+ambiguity between luminance and chrominance information and seeing how
+various decoders react to this.
+
+4. We will begin by analyzing this test pattern, and defining a suite
+of tests / checks we could make to the output of various video
+processors as they interpret the test pattern to see how they stack up
+to one another.
+
+5. Complicating this is that there are, in some cases, no absolute "right" or "wrong" answers to some elements: for instance the exact positioning of the picture in the digital raster in terms of horizontal spacing may varry between processors but not indicate any faults. Read up on and understand CVBS video encoring for SD NTSC signals, the how color and luminance information are managed, and the challenges this presents to various video processors and digitizers, and the families of approaches from basic notch filters, to 2d filters, 3d filters, and various adaptive filters.
+
+5b. Another complicating factor is that these videos come from the NTSC SD colorspace, e.g. they are 10 bit YUV 4:2:2 encoded videos with the colorspace, transver curve, etc. dictaged by NTSC, SD, SDI signals.
+
+6. Descriptions of the test pattern, including a picture of it and
+words may be found for reference in:
+
+/wintmp/analog_video/tp_compare/ref/
+
+See file: The_Snell_... for details of some important regions of the chart, and desciptive notes of the chart and some image extractions of those regions. NOTE: Do not assume the images in that document have the correct colors, dimensions, etc - they are schematic only for what the actual signal is like.
+
+See file: tpg_20_21_page_58 starting on page 58 for an in depth
+description of the chart, along with schematics, however note this
+description is for the _PAL_ version of the chart, and we are
+concerned with the _NTSC_ chart, which has differences appropriate to
+those standard differences.
+
+Read up on it at:
+
+https://en.wikipedia.org/wiki/Snell_%26_Wilcox_Zone_Plate
+
+
+7. Think about and answer these questions, provide answers in terms of a project plan, or more proposed research stages. Feel free to write exploratory/adhoc code as needed, but at this point we're still understanding the problem, not leaping to implementaiton
+
+I. Given an example capture, such as the one in /wintmp/analog_video/tp_compare/sample/sw2_dvdrip_sample
+
+NOTE: For simplicity, we will begin with a single static frame of the test pattern capture, choose for example the 60th frame in the capture or something and extract it as an image, and work on the image to simplify.
+
+How can we:
+
+a. Identify the geometry of the picutre? E.g. we'd like to know the absolute coordinates within our video raster of some key points - for example the corners of the arrow tips of the leftmost top to bottom arrow around 1/3 of the way across the screen. These can tell us if the entire raster is shifted up/down/left/right relative to other processors, and whether the total height is the same.
+
+b. Identify whether the colors in the tartan bars at the top left and top right are correct or how they differ from the correct / nominal values of those colors.
+
+Note that we need to sample from the center of the tartan rectangles, as they edges are deliberately in areas subject to noise/distortion/ringing/etc from various processors - we're not trying to measure that at this stage - just to know if the color processing is getting the color correct.
+
+For this and c below, use the existing work at /home/viblio/coding_projects/sw2_analysis/codex as a jumping off point.
+
+c. Similar to b, Itentify the grascale boxes below the tartan bars at the top left and right, and get the luminance values for those region.
+
+d. If we evaluate the entire pattern as kind of a grid, then in the second row there are number of boxes, showing various frequncy regions of patterns, e.g.:
+
+The second box from the left has 3.58Mhz content, the 4th box has some vertical line content, the fifth box has some diagonals at 300 tv lines, the 7th box has some diagonals at 400 tv lines, the 8th has some more vertical lines, and the 10th has even more vertical lines at 4.43 Mhz.
+
+How can we identify the contents of these regions, and what the "ideal" or "correct" or "reference" contents of these regions would be. For example if we zoom in on the 7th box, with 400 tv lines content: in some processors we get sort of a houndstooth pattern, but primarily with black and white. Another processor may have shades of gray in this region. What is "correct" - should there be only pure black and white, or should there be shades of gray?
+
+That is probably enough to begin with.  In the future we will inevstigate the properties of the descending 3, 4, 5mhz bars on the right, and the 1.0, 0.5, and 1.5 color regions in the bottom row for dot crawl/ringing/color correcness, etc.
