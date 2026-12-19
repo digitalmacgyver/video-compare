@@ -180,7 +180,7 @@ The report covers:
 | `tp_freq.py`, `tp_artifacts.py`, `tp_classify.py` | Frequency, artifact and decoder-class measurements |
 | `tp_calibrate.py` | Interactive pixel inspector for calibrating chart coordinates (needs matplotlib) |
 
-Status: working, with a synthetic test suite, and exercised on a handful of real 720x486 NTSC captures. Check the sampling-diagnostics appendix in each report: a capture whose picture is shifted far enough to clip the chart's top row can register as "ok" while its color and gray patches are sampled in the wrong place. The decoder-class guess is the least proven part.
+Status: working, with a synthetic test suite, and exercised on a handful of real 720x486 NTSC captures. Known limitations, under active rework (see `docs/superpowers/specs/2026-12-18-sw2-analysis-architecture-review.md`): a capture whose picture is shifted by even a few lines can be mis-registered while still flagged "ok", so check the sampling-diagnostics appendix in each report; clipped white, black or chroma is not reported; the frequency-wedge response reads low; and the decoder-class guess is unreliable.
 
 ## Testing
 
