@@ -251,6 +251,15 @@ def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
     assert lv["alerts"] == []
     assert all(p["windows_capture"] for p in lv["points"]
                if p["measured_y10"] is not None and "windows_capture" in p)
+    # Resolution is measured against this capture's own span, so the gain
+    # error does not show in it.
+    res = data["resolution"]
+    assert res["status"] == "ok" and res["validity"]["status"] == "ok"
+    assert res["minus_6db"]["limit"] == "beyond_range"
+    assert abs(res["span_codes"] - 0.94 * 876) < 5
+    assert all(abs(c["amplitude_pct"] - 100.0) < 3.0 for c in res["curve"]), \
+        [round(c["amplitude_pct"], 1) for c in res["curve"]]
+    assert data["radial_wedge"]["n_wedge_pairs_detected"] == 20
     json.dumps(data, default=float)                 # the whole result serialises
 
 

@@ -935,7 +935,8 @@ CHROMA_CLIP_PROBES = ("RED_100", "MAG_100", "MAG_66")
 # RADIAL WEDGE (cell 8,11) — Siemens-star-style resolution probe
 # =====================================================================
 #
-# 20 black/white spoke pairs around (626.5, 404.5). Like the big circle
+# 20 black/white spoke pairs (19 on the DVD chart) around (626.5, 404.5).
+# Like the big circle
 # it is drawn with the 10:11 pixel aspect ratio: 21 lines in vertical
 # radius, 23 px in horizontal radius, with a plain grey hub of about
 # 5 lines radius. Radii below are in LINES; multiply the horizontal
@@ -955,6 +956,18 @@ RADIAL_WEDGE = {
     "n_wedge_pairs":   20,
     "sample_box":      (602, 383, 48, 44),
 }
+
+# The DVD chart's star has 19 spoke pairs where the analogue chart has 20.
+RADIAL_WEDGE_DVD = {**RADIAL_WEDGE, "n_wedge_pairs": 19}
+
+
+def radial_wedge(variant: str = "standard"):
+    """The radial-wedge catalog entry for a chart variant."""
+    if variant == "dvd":
+        return RADIAL_WEDGE_DVD
+    if variant == "standard":
+        return RADIAL_WEDGE
+    raise ValueError(f"unknown chart variant: {variant}")
 
 
 # =====================================================================

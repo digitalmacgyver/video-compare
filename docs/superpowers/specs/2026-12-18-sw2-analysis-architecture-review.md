@@ -444,6 +444,34 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   bugs are fixed.
 - The method is validated on synthetic wedges of known amplitude before it is trusted.
 
+*As built (`tp_freq.measure_resolution`, radial wedge in `tp_measure`):*
+
+- Each row of the fan gets a least-squares fit of dc plus a sinusoid of that row's
+  frequency over the central 3.5 of its 5 cycles; the phase is free. Rows are binned in
+  fives, giving 43 curve points from 1.6 to 5.4 MHz (the fan's first and last two rows
+  are not full rows). The five frames are averaged first.
+- Amplitude is relative to the capture's own black-to-white span (fitted gain x 876).
+- Validation: against a blur of known response the curve is right to 0.1% of full
+  amplitude at every point and the -3 and -6 dB points to 0.01 MHz; a 12% gain error
+  moves nothing. On the DVD rip the curve is 100% +/- 1 from end to end, which confirms
+  both the method and that the chart's fan is full amplitude throughout.
+- Measured: only dvsc reaches -6 dB inside the wedge (5.3 MHz, 419 TVL; -3 dB at
+  4.6 MHz). dps and iq are flat to the tip. snellhd, snellld and es35v are flat to
+  4.6 MHz and about -1 dB at 5 MHz. The headline therefore reads ">5.4 MHz" for five of
+  the six devices, and the response at 4.2 and 5.0 MHz carries the comparison.
+- The fixed vertical-stripe bursts, fitted the same way over every row of their box,
+  agree with the wedge within 1% up to 4.4 MHz. At 5.04 MHz the 400 TVL burst reads 3 to
+  5% above the wedge on the devices that are rolling off there: a five-cycle fan is a
+  short burst, and a steep filter smears it more than a long one. The difference is
+  reported next to each burst.
+- Radial wedge: rings are sampled as ellipses (the star has the chart's pixel aspect
+  ratio), the boxes follow the picture, the limit is found walking inward from the rim,
+  and horizontal and vertical detail are read separately from the top/bottom and
+  left/right quadrants. The chart's own star falls to half amplitude at about 460 TVL
+  (DVD rip 465, snell and es35v 454-455), so that figure means "as good as the chart".
+  dps, dvsc and iq read 280-345 TVL because their decoders turn diagonal detail into
+  colour; that belongs with Y/C separation. The DVD chart's star has 19 spoke pairs.
+
 ### 5.6 Y/C separation and decoder guess
 
 - Artifact measures expressed relative to the capture's full-scale luma and chroma.

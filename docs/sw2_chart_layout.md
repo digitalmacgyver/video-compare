@@ -359,7 +359,7 @@ pixel-centre positions in a nominal 720x486 capture.
 | PLUGE (4..6,3) | x 132.0..170.1; rows 170.6..206.4, 224.6..260.4, 278.6..314.4 | bars at x 137.4..141.0 and 160.7..164.4; inner patch x 144.5..157.5 (13 px, the field shows between it and the bars), 14 lines tall |
 | Frequency wedge (col 10) | centre x 567.1; rows 135..351 | fan of 5 cycles, white centre stripe; not interrupted by the grid lines it crosses |
 | Pulse cells (4..6,12) | x 657.5..715.9; rows 162..215, 216..269, 270..323 | pulse centre x 685.93, FWHM 2.7 px |
-| Radial wedge (8,11) | centre (626.5, 404.5); 21 lines by 23 px radius; hub about 5 lines | 20 spoke pairs |
+| Radial wedge (8,11) | centre (626.5, 404.5); 21 lines by 23 px radius; hub about 5 lines | 20 spoke pairs (19 on the DVD chart); the chart's own star falls to half amplitude at about 460 TVL |
 | Chroma staircase (9,1)-(9,3) | x 11.4..59.5..107.7..161.1; rows 440..477 | 33, 66, 100%; magenta on the analogue chart, blue on the DVD chart |
 | Colour bursts (9,5)-(9,8) | x 254.6..288.4, 328.3..394.5, 427.8..469.4; rows 437..459 | the labels sit below, rows 465..480 |
 | Red block (9,10)-(9,12) | x 562.6..707.2; rows 440..477 | 100% red |

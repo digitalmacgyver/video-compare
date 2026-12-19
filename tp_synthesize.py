@@ -216,11 +216,11 @@ def _draw_vertical_bursts(Y: np.ndarray) -> None:
         Y[y0:y1, x0:x1] = np.rint(MID + AMP * np.cos(phase)).astype(np.uint16)
 
 
-def _draw_radial_wedge(Y: np.ndarray) -> None:
+def _draw_radial_wedge(Y: np.ndarray, variant: str = "standard") -> None:
     """Render the radial wedge (Siemens star) in cell (8,11): N spoke
     pairs between the inner and outer radius, drawn with the chart's
     10:11 pixel aspect ratio, supersampled 4x and box-filtered."""
-    rw = tp_chart.RADIAL_WEDGE
+    rw = tp_chart.radial_wedge(variant)
     cx, cy = rw["center_xy"]
     r_in = float(rw["inner_radius_px"])
     r_out = float(rw["outer_radius_px"])
@@ -400,7 +400,7 @@ def synthesize(width: int = 720, height: int = 486,
     _draw_wedge_column(Y)
     _draw_pulse_cells(Y)
     _draw_pluge(Y)
-    _draw_radial_wedge(Y)
+    _draw_radial_wedge(Y, variant)
     _draw_vertical_bursts(Y)
     _draw_bursts(Y)
     _draw_saturated_chroma_blocks(Y, U, V, variant)

@@ -1248,150 +1248,161 @@ def _measure_one_pulse(Y, region, affine):
     }
 
 
-def _radial_modulation_curve(Y, cx_cap, cy_cap, r_inner, r_outer,
-                             n_pairs_hint):
-    """Sample concentric circles around (cx_cap, cy_cap) and return the
-    angular-modulation curve plus a per-radius FFT peak frequency.
+RADIAL_SAMPLES = 256            # points round each ring
+RADIAL_STEP_LINES = 0.5
+RADIAL_LIMIT_FRACTION = 0.5     # "resolved" = at least half the full amplitude
 
-    For each integer radius from r_inner to r_outer:
-      * Sample 128 evenly-spaced points along the circle (linear interp).
-      * Subtract DC; FFT.
-      * Modulation amplitude = std of the samples.
-      * Peak frequency = bin index with max FFT magnitude within
-        [1, 2*n_pairs_hint]. This catches both the chart's intended
-        angular frequency and any aliased low-bin neighbours.
-    """
+
+def _radial_rings(Y, cx_cap, cy_cap, r_inner, r_outer, n_pairs,
+                  par=1.0, scale_x=1.0, span=876.0):
+    """Sample rings round the star and measure the spoke modulation on
+    each: all round, and separately where the spokes run near vertical
+    (horizontal detail: the top and bottom quadrants) and near
+    horizontal (vertical detail: the left and right quadrants).
+
+    Radii are in lines. The star is drawn with the chart's pixel aspect
+    ratio, so a ring is an ellipse `par` times wider in pixels.
+    Modulation is the peak-to-peak amplitude of the n_pairs-per-turn
+    component, as a percentage of span."""
     import scipy.ndimage as ndi
     H, W = Y.shape
-    n_samples = 128
-    radii, mods, peaks, peak_mags = [], [], [], []
-    for r in range(int(r_inner), int(r_outer) + 1):
-        thetas = np.linspace(0, 2.0 * np.pi, n_samples, endpoint=False)
-        xs = cx_cap + r * np.cos(thetas)
-        ys = cy_cap + r * np.sin(thetas)
-        if (xs.min() < 0.5 or xs.max() >= W - 0.5
-                or ys.min() < 0.5 or ys.max() >= H - 0.5):
-            continue
-        samples = ndi.map_coordinates(
-            Y.astype(np.float64), [ys, xs], order=1, mode="nearest"
-        )
-        mod = float(samples.std())
-        fft = np.fft.rfft(samples - samples.mean())
-        mags = np.abs(fft) * 2.0 / n_samples
-        # Look in a band centered on the hinted N (twice the hint
-        # gives us room for aliasing or wider patterns).
-        upper = min(len(mags) - 1, int(2 * n_pairs_hint))
-        peak_idx = int(np.argmax(mags[1:upper + 1])) + 1
-        peak_mag = float(mags[peak_idx])
-        radii.append(float(r))
-        mods.append(mod)
-        peaks.append(int(peak_idx))
-        peak_mags.append(peak_mag)
-    return radii, mods, peaks, peak_mags
+    Yf = Y.astype(np.float64)
+    thetas = np.linspace(0.0, 2.0 * np.pi, RADIAL_SAMPLES, endpoint=False)
+    cos_t, sin_t = np.cos(thetas), np.sin(thetas)
+    A = np.stack([np.ones_like(thetas), np.cos(n_pairs * thetas),
+                  np.sin(n_pairs * thetas)], axis=1)
+    quad_h = np.abs(sin_t) >= np.sin(np.pi / 4)      # top and bottom
+    quad_v = ~quad_h                                 # left and right
+
+    def fit_pp(mask, samples):
+        sol, *_ = np.linalg.lstsq(A[mask], samples[mask], rcond=None)
+        return 2.0 * float(np.hypot(sol[1], sol[2]))
+
+    rings = []
+    r = float(r_inner)
+    while r <= r_outer - 2.0 + 1e-9:                 # stay clear of the rim
+        xs = cx_cap + r * par * scale_x * cos_t
+        ys = cy_cap + r * sin_t
+        if (xs.min() >= 0.5 and xs.max() < W - 0.5
+                and ys.min() >= 0.5 and ys.max() < H - 0.5):
+            samples = ndi.map_coordinates(Yf, [ys, xs], order=3, mode="nearest")
+            mags = np.abs(np.fft.rfft(samples - samples.mean())) * 2.0 / RADIAL_SAMPLES
+            upper = min(len(mags) - 1, int(2 * n_pairs))
+            peak = int(np.argmax(mags[1:upper + 1])) + 1
+            rings.append({
+                "radius": r,
+                "tvl": n_pairs * tp_chart.CHART_HEIGHT_LINES / (np.pi * r),
+                "std": float(samples.std()),
+                "peak_bin": peak, "peak_amp": float(mags[peak]),
+                "all": fit_pp(np.ones_like(quad_h), samples) / span * 100.0,
+                "h": fit_pp(quad_h, samples) / span * 100.0,
+                "v": fit_pp(quad_v, samples) / span * 100.0,
+            })
+        r += RADIAL_STEP_LINES
+    return rings
 
 
-def measure_radial_wedge(Y, U, V, affine) -> Dict[str, Any]:
-    """Sample the radial wedge in cell (8,11) and compute the resolution
-    limit, the angular wedge count N, plus aggregate cross-color and
-    H/V symmetry numbers (the same data tp_artifacts surfaces, copied
-    here so a single radial_wedge JSON block has everything).
-    """
-    import math
-    rw = tp_chart.RADIAL_WEDGE
+def _radial_limit(rings, key, n_pairs):
+    """Walk inward from the rim: the radius at which the modulation first
+    falls below RADIAL_LIMIT_FRACTION of full amplitude, interpolated.
+    Finer detail lies further in, so this is the finest detail resolved."""
+    threshold = RADIAL_LIMIT_FRACTION * 100.0
+    out = {"radius_px": None, "tvl": None, "modulation_at_limit": None,
+           "threshold_pct": threshold, "limit": None}
+    if not rings:
+        return out
+    inward = sorted(rings, key=lambda g: -g["radius"])
+    if inward[0][key] < threshold:
+        out.update({"radius_px": inward[0]["radius"], "tvl": inward[0]["tvl"],
+                    "modulation_at_limit": inward[0][key], "limit": "below_range"})
+        return out
+    for prev, cur in zip(inward, inward[1:]):
+        if cur[key] < threshold:
+            t = (prev[key] - threshold) / (prev[key] - cur[key])
+            r = prev["radius"] + t * (cur["radius"] - prev["radius"])
+            out.update({"radius_px": float(r),
+                        "tvl": float(n_pairs * tp_chart.CHART_HEIGHT_LINES / (np.pi * r)),
+                        "modulation_at_limit": threshold})
+            return out
+    last = inward[-1]                    # resolved all the way to the hub
+    out.update({"radius_px": last["radius"], "tvl": last["tvl"],
+                "modulation_at_limit": last[key], "limit": "beyond_range"})
+    return out
+
+
+def measure_radial_wedge(Y, U, V, affine, span=None, scale_x=1.0,
+                         variant="standard") -> Dict[str, Any]:
+    """The radial wedge (Siemens star) in cell (8,11): a cross-check on
+    the frequency wedge that also shows vertical resolution.
+
+    Reports the finest detail resolved all round, for horizontal detail
+    and for vertical detail (TV lines, walking inward from the rim), the
+    spoke count found, and the chroma the decoder made out of the star
+    (cross-colour)."""
+    rw = tp_chart.radial_wedge(variant)
+    n_pairs = int(rw["n_wedge_pairs"])
+    if not span or span <= 0:
+        span = float(tp_chart.Y_RANGE)
     cx, cy = rw["center_xy"]
     cx_cap, cy_cap = _apply_affine(affine, cx, cy)
     H, W = Y.shape
+    rings = _radial_rings(Y, cx_cap, cy_cap, rw["inner_radius_px"],
+                          rw["outer_radius_px"], n_pairs,
+                          par=float(rw.get("par_x_over_y", 1.0)),
+                          scale_x=scale_x, span=span)
 
-    # Angular modulation profile.
-    radii, mods, peaks, peak_mags = _radial_modulation_curve(
-        Y, cx_cap, cy_cap,
-        r_inner=rw["inner_radius_px"],
-        r_outer=rw["outer_radius_px"],
-        n_pairs_hint=rw["n_wedge_pairs"],
-    )
-    n_wedge_pairs_detected = None
-    if peaks:
-        # Use peaks from the outer half of the profile — those are above
-        # any aliasing and reveal the chart's intended N most cleanly.
-        outer_peaks = peaks[len(peaks) // 2:]
-        if outer_peaks:
-            counts = {}
-            for p in outer_peaks:
-                counts[p] = counts.get(p, 0) + 1
-            n_wedge_pairs_detected = int(
-                max(counts.keys(), key=lambda k: counts[k])
-            )
+    # Spoke count: the commonest strongest bin over the outer half, where
+    # the spokes are coarse and nothing aliases.
+    n_detected = None
+    outer = [g["peak_bin"] for g in rings[len(rings) // 2:]]
+    if outer:
+        n_detected = int(max(set(outer), key=outer.count))
 
-    # Resolution limit: the smallest radius where modulation is still
-    # ≥ threshold * max(modulation). Threshold 0.5 = the standard
-    # "half-amplitude" definition of resolved.
-    threshold_pct = 0.5
-    res_limit_r = None
-    res_limit_tvl = None
-    res_limit_mod = None
-    if mods:
-        peak_mod = max(mods)
-        thresh = peak_mod * threshold_pct
-        # Walk inward from the outer radius; the first time modulation
-        # drops below threshold marks the resolution limit.
-        for r, m in zip(radii, mods):
-            if m >= thresh:
-                res_limit_r = r
-                res_limit_mod = m
-                break
-        if res_limit_r is not None and n_wedge_pairs_detected is not None:
-            # Local TVL = N * picture_height / (π * r). Picture height
-            # is the NTSC active raster (486).
-            res_limit_tvl = float(
-                n_wedge_pairs_detected * 486.0
-                / (math.pi * float(res_limit_r))
-            )
+    limit = _radial_limit(rings, "all", n_pairs)
+    limit_h = _radial_limit(rings, "h", n_pairs)
+    limit_v = _radial_limit(rings, "v", n_pairs)
 
-    # Cross-color (chroma RMS over the wedge box) — same number
-    # tp_artifacts produces; recomputed here so this block is self-
-    # contained and survives even if artifacts is missing.
+    # Cross-colour: chroma RMS over the star, in the capture's position.
     sx, sy, sw, sh = rw["sample_box"]
-    sx0 = max(0, int(round(sx))); sy0 = max(0, int(round(sy)))
-    sx1 = min(W, sx0 + sw);       sy1 = min(H, sy0 + sh)
+    sx_cap, _ = _apply_affine(affine, sx, sy)
+    sx0 = max(0, int(round(sx_cap))); sy0 = max(0, int(round(sy)))
+    sx1 = min(W, sx0 + sw);           sy1 = min(H, sy0 + sh)
     chroma_rms = None
     if sx1 > sx0 and sy1 > sy0:
         ux0 = sx0 // 2; ux1 = max(ux0 + 1, sx1 // 2)
-        u_win = U[sy0:sy1, ux0:ux1].astype(np.float32)
-        v_win = V[sy0:sy1, ux0:ux1].astype(np.float32)
-        du = u_win - tp_chart.CHROMA_CENTER
-        dv = v_win - tp_chart.CHROMA_CENTER
+        du = U[sy0:sy1, ux0:ux1].astype(np.float32) - tp_chart.CHROMA_CENTER
+        dv = V[sy0:sy1, ux0:ux1].astype(np.float32) - tp_chart.CHROMA_CENTER
         chroma_rms = float(np.sqrt((du * du + dv * dv).mean()))
 
-    # H/V modulation symmetry through wedge center.
-    h_std = v_std = hv_ratio = None
-    cy_i = int(round(cy_cap)); cx_i = int(round(cx_cap))
-    if 0 <= cy_i < H and 0 <= cx_i < W and sx1 > sx0 and sy1 > sy0:
-        h_line = Y[cy_i, sx0:sx1].astype(np.float32)
-        v_line = Y[sy0:sy1, cx_i].astype(np.float32)
-        h_line = h_line - h_line.mean()
-        v_line = v_line - v_line.mean()
-        h_std = float(h_line.std())
-        v_std = float(v_line.std())
-        if v_std > 1e-6:
-            hv_ratio = float(h_std / v_std)
+    # Horizontal against vertical detail over the coarse outer half.
+    h_mod = v_mod = hv_ratio = None
+    coarse = rings[len(rings) // 2:]
+    if coarse:
+        h_mod = float(np.mean([g["h"] for g in coarse]))
+        v_mod = float(np.mean([g["v"] for g in coarse]))
+        if v_mod > 1e-6:
+            hv_ratio = h_mod / v_mod
 
     return {
         "center_xy_capture":      [float(cx_cap), float(cy_cap)],
         "radial_modulation_curve": [
-            {"radius_px": float(r), "modulation_std": float(m),
-             "fft_peak_bin": int(p), "fft_peak_amp": float(a)}
-            for r, m, p, a in zip(radii, mods, peaks, peak_mags)
+            {"radius_px": g["radius"], "tvl": float(g["tvl"]),
+             "modulation_pct": g["all"],
+             "modulation_h_pct": g["h"], "modulation_v_pct": g["v"],
+             "modulation_std": g["std"],
+             "fft_peak_bin": g["peak_bin"], "fft_peak_amp": g["peak_amp"]}
+            for g in rings
         ],
-        "n_wedge_pairs_detected": n_wedge_pairs_detected,
-        "resolution_limit": {
-            "radius_px":     res_limit_r,
-            "tvl":           res_limit_tvl,
-            "modulation_at_limit": res_limit_mod,
-            "threshold_pct": threshold_pct * 100,
-        },
+        "n_wedge_pairs":          n_pairs,
+        "n_wedge_pairs_detected": n_detected,
+        "resolution_limit": limit,
+        "resolution_limit_horizontal": limit_h,
+        "resolution_limit_vertical": limit_v,
         "cross_color_chroma_rms": chroma_rms,
-        "h_modulation_std":       h_std,
-        "v_modulation_std":       v_std,
+        "h_modulation_pct":       h_mod,
+        "v_modulation_pct":       v_mod,
+        "h_modulation_std":       h_mod,
+        "v_modulation_std":       v_mod,
         "hv_ratio":               hv_ratio,
     }
 
@@ -1869,10 +1880,18 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     levels = tp_levels.analyse(frames, M, raster, colors, gray_levels, variant)
 
     geometry_block = _build_geometry_block(reg_full)
-    stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"])
+    # Luma resolution, relative to the capture's own black-to-white span.
+    import tp_freq
+    span = (levels["luma"]["gain"] * float(tp_chart.Y_RANGE)
+            if levels.get("luma") else None)
+    resolution = tp_freq.measure_resolution(frames, np.asarray(M, dtype=np.float64),
+                                            raster, float(loc["scale_x"]), span)
+    stage3 = _measure_stage3(Y_p, U_p, V_p, M, reg["quality_flag"], resolution)
     chroma_staircase = measure_chroma_staircase(Y_p, U_p, V_p, M, variant)
     pulse_response = measure_pulse_response(Y_p, U_p, V_p, M)
-    radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M)
+    radial_wedge = measure_radial_wedge(Y_p, U_p, V_p, M, span=span,
+                                        scale_x=float(loc["scale_x"]),
+                                        variant=variant)
     yc_timing = measure_yc_timing(capture_path, frame_index, M, n_frames=3,
                                   row_offset=row_offset, frames=frames)
     zone_plate = measure_zone_plate(capture_path, frame_index, M, n_frames=3,
@@ -1885,6 +1904,8 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
                   vertical_response):
         _attach_validity(block, validity)
     radial_wedge["validity"] = validity["RADIAL_WEDGE"]
+    resolution["validity"] = {"status": resolution["status"],
+                              "coverage": resolution["coverage"]}
     zone_plate["validity"] = validity["ZONE_PLATE"]
 
     return {
@@ -1897,6 +1918,7 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
         "grays": grays,
         "grays_right": grays_right,
         "levels": levels,
+        "resolution": resolution,
         "luma_scale": luma_scale,
         "level_diagnosis": diagnose_levels(_trusted(colors), _trusted(gray_levels)),
         "geometry": geometry_block,
@@ -1912,7 +1934,7 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     }
 
 
-def _measure_stage3(Y, U, V, affine, registration_quality_flag):
+def _measure_stage3(Y, U, V, affine, registration_quality_flag, resolution=None):
     """Run the Stage 3 measurement layer (frequency response + artifacts +
     decoder-class classification). Returns a dict with three keys; each is
     None on registration failure or per-stage exception."""
@@ -1921,7 +1943,7 @@ def _measure_stage3(Y, U, V, affine, registration_quality_flag):
         return out
     try:
         import tp_freq
-        out["frequency_response"] = tp_freq.measure(Y, U, V, affine)
+        out["frequency_response"] = tp_freq.measure(Y, U, V, affine, resolution)
     except Exception as e:
         out["frequency_response"] = {"error": str(e)}
     try:
@@ -1972,6 +1994,11 @@ def _main():
             line += (f", chroma gain {chroma['gain_pct']:+.1f}%, "
                      f"hue {chroma['hue_deg']:+.1f} deg")
         print(line)
+    res = data.get("resolution") or {}
+    if res.get("curve"):
+        r42 = res["response_at"]["4.2"]["response_db"]
+        print(f"  resolution: -6 dB at {res['minus_6db']['text']}"
+              + (f", {r42:+.1f} dB at 4.2 MHz" if r42 is not None else ""))
     for alert in lv.get("alerts", []):
         print(f"  ALERT: {alert}")
     for note in lv.get("headroom_notes", []):
