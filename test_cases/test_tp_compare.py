@@ -50,10 +50,15 @@ def _section(html, sid):
     return m.group(0)
 
 
+def _name(label):
+    """A capture name as a row heading carries it: free to wrap after an underscore."""
+    return label.replace("_", "_<wbr>")
+
+
 def _row(section_html, label):
     """The table row whose header cell carries `label`."""
     for row in re.findall(r"<tr>.*?</tr>", section_html, re.S):
-        if f"</span>{label}</th>" in row:
+        if f"</span>{_name(label)}</th>" in row:
             return row
     raise AssertionError(f"no row for {label}")
 
@@ -144,10 +149,10 @@ def test_row_labels_are_the_same_everywhere():
                 "transient", "vertical", "position", "decoder"):
         sec = _section(html, sid)
         for label in ("alpha_sdi", "beta_sdi", "dvd_rip"):
-            assert f"</span>{label}</th>" in sec, (sid, label)
+            assert f"</span>{_name(label)}</th>" in sec, (sid, label)
         assert "tpg_composite_alpha_sdi<" not in sec, sid
     # the full file name is in the appendix
-    assert "tpg_composite_alpha_sdi.mov" in _section(html, "appendix")
+    assert _name("tpg_composite_alpha_sdi.mov") in _section(html, "appendix")
 
 
 def test_capture_labels():
@@ -158,6 +163,88 @@ def test_capture_labels():
     assert L([_cap("a_x"), _cap("b_y"), _cap("c_z")]) == ["a_x", "b_y", "c_z"]
     # labels that would collide fall back to the full names
     assert L([_cap("a_b"), _cap("a_b")]) == ["a_b", "a_b"]
+    # a token that only splits the set in two stays in the label
+    assert L([_cap("tpg_composite_x_sdi"), _cap("tpg_composite_y_sdi"),
+              _cap("tpg_svideo_x_sdi"), _cap("tpg_svideo_y_sdi"),
+              _cap("rp_replay_of_composite_x_sdi")]) == [
+        "composite_x_sdi", "composite_y_sdi", "svideo_x_sdi", "svideo_y_sdi",
+        "rp_replay_of_composite_x_sdi"]
+
+
+def test_an_svideo_capture_is_not_given_a_decoder_guess():
+    plain = _cap("tpgSw2_svideo_one_sdi")
+    plain["decoder_class"].update({"decoder_class": "component", "label": "component"})
+    odd = _cap("tpgSw2_svideo_two_sdi")
+    odd["decoder_class"].update({"decoder_class": "comb_2d", "label": "2D (line) comb",
+                                 "detail": "no hanging dots: an adaptive comb"})
+    comp = _cap("tpgSw2_composite_three_sdi")
+    comp["decoder_class"].update({"decoder_class": "comb_2d", "label": "2D (line) comb"})
+    html = tp_compare.render_page([plain, odd, comp, _cap("tpgSw2_composite_four_sdi")])
+    dec = _section(html, "decoder")
+    assert "none needed (S-Video)" in _row(dec, "svideo_one_sdi")
+    assert "no sign of Y/C separation" in _row(dec, "svideo_one_sdi")
+    row = _row(dec, "svideo_two_sdi")
+    assert "none needed (S-Video)" in row and "resemble a 2D (line) comb" in row
+    assert "none needed" not in _row(dec, "composite_three_sdi")
+    glance = _section(html, "glance")
+    assert "S-Video input: luma and colour arrived apart, yet the Y/C figures resemble " \
+           "a 2D (line) comb" in glance
+    assert glance.count("decoder guess: 2D (line) comb") == 1          # composite "three"
+    assert glance.count("S-Video input") == 2
+
+
+def test_more_captures_than_colours_are_coloured_by_how_the_signal_arrived():
+    few = [_cap(f"tpgSw2_composite_p{k}_sdi") for k in range(8)]
+    html = tp_compare.render_page(few)
+    charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
+    assert [d["color"] for d in charts[0]["datasets"]] == tp_compare.SERIES
+    assert not any(d["many"] for d in charts[0]["datasets"])
+    assert "point at a line" not in html
+
+    many = ([_cap(f"tpgSw2_composite_p{k}_sdi") for k in range(6)]
+            + [_cap(f"tpgSw2_svideo_p{k}_sdi") for k in range(5)])
+    html = tp_compare.render_page(many)
+    charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
+    a, b = tp_compare.SERIES[:2]
+    for chart in charts:
+        assert [d["color"] for d in chart["datasets"]] == [a] * 6 + [b] * 5, chart["id"]
+        assert all(d["many"] for d in chart["datasets"])
+        assert len({d["label"] for d in chart["datasets"]}) == 11      # still one line each
+    res = _section(html, "resolution")
+    key = res[res.index('class="series-key"'):res.index("</div>", res.index('class="series-key"'))]
+    assert key.count('class="stroke"') == 2
+    assert "composite (6)" in key and "S-Video (5)" in key and "point at a line" in key
+    # the swatch beside a name is the colour its line wears
+    assert f'style="background:{a}"></span>{_name("composite_p0_sdi")}</th>' in res
+    assert f'style="background:{b}"></span>{_name("svideo_p4_sdi")}</th>' in res
+    # names that say nothing about the link: one colour, one group
+    html = tp_compare.render_page([_cap(f"clip{k}") for k in range(9)])
+    charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
+    assert {d["color"] for d in charts[0]["datasets"]} == {a}
+    assert "other (9)" in html
+
+
+def test_capture_names_are_read_into_their_fields():
+    P = tp_compare.parse_capture_name
+    assert P("tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi") == {
+        "source": "test pattern generator", "link": "composite", "processor": "dps",
+        "settings": ["syncmodeTbc", "tbcNormal"], "output": "sdi"}
+    assert P("tpgSw2_svideo_es35v_component") == {
+        "source": "test pattern generator", "link": "S-Video", "processor": "es35v",
+        "settings": [], "output": "component"}
+    rp = P("rp_replay_of_sw2_composite_snellhd_ctiOn_anrOn_syncOn_sdi")
+    assert rp["source"] == "replay of a captured waveform" and rp["processor"] == "snellhd"
+    assert rp["settings"] == ["ctiOn", "anrOn", "syncOn"]
+    assert P("other_composite_x_sdi")["source"] == "other"       # unknown source: as written
+    for name in ("sw2_dvdrip_sample", "composite_x_sdi", "tpg_composite_x", "plain"):
+        assert P(name) is None, name
+    html = tp_compare.render_page([_cap("tpgSw2_svideo_dps_syncmodeTbc_sdi"),
+                                   _cap("sw2_dvdrip_sample")])
+    app = _section(html, "appendix")
+    assert "<th>Signal source</th><th>Link</th><th>Processor</th>" in app
+    for cell in (">test pattern generator</td>", ">S-Video</td>", ">dps</td>",
+                 ">syncmodeTbc</td>", ">sdi</td>"):
+        assert cell in app, cell
 
 
 def test_names_are_escaped_in_html_and_in_the_chart_script():
@@ -257,6 +344,22 @@ def test_resolution_points_are_graded_and_beyond_range_is_good():
     assert 'id="chart-resolution"' in res
     assert "Response curve as a table" in res and "Fixed bursts" in res
     assert "3.58 MHz" in res
+
+
+def test_a_deep_notch_does_not_flatten_the_response_chart():
+    def charted(caps):
+        html = tp_compare.render_page(caps)
+        charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
+        return next(c for c in charts if c["id"] == "chart-resolution"), _section(html, "resolution")
+    chart, res = charted([_cap("flat")])
+    assert chart["yMin"] is None and "The chart stops at" not in res
+    notch = _cap("with_notch")
+    notch["resolution"]["curve"][len(notch["resolution"]["curve"]) // 2]["response_db"] = -48.0
+    chart, res = charted([_cap("flat"), notch])
+    assert chart["yMin"] == -12.0 and chart["yMax"] == 2.0
+    assert "The chart stops at \u221212 dB" in res and "with_notch falls below it" in res
+    # the point itself is still in the data, for the tooltip and the table
+    assert min(p["y"] for p in chart["datasets"][1]["data"] if p["y"] is not None) == -48.0
 
 
 def test_partial_wedge_is_explained():
@@ -589,12 +692,16 @@ TESTS = [
     test_sections_come_in_order_of_importance_with_no_score,
     test_row_labels_are_the_same_everywhere,
     test_capture_labels,
+    test_capture_names_are_read_into_their_fields,
+    test_more_captures_than_colours_are_coloured_by_how_the_signal_arrived,
+    test_an_svideo_capture_is_not_given_a_decoder_guess,
     test_names_are_escaped_in_html_and_in_the_chart_script,
     test_ideal_capture_is_all_good_with_nothing_to_note,
     test_gain_error_is_signed_and_marked,
     test_clipping_and_notes_are_reported_beside_the_capture,
     test_regions_outside_the_picture_are_noted_not_scored,
     test_resolution_points_are_graded_and_beyond_range_is_good,
+    test_a_deep_notch_does_not_flatten_the_response_chart,
     test_partial_wedge_is_explained,
     test_yc_section_values_and_not_applicable_sources,
     test_colour_section_shows_swatches_errors_and_matrix,

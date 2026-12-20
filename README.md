@@ -162,6 +162,8 @@ python tp_measure.py capture.avi --output capture.json
 python tp_compare.py capture1.json capture2.json --output report.html
 ```
 
+Capture file names may say how each capture was made, as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output was captured. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), colors the charts by composite / S-Video and names a line when it is pointed at.
+
 The report has no overall score. It opens with an at-a-glance table, one row per capture, each figure marked good / warning / outside against a tolerance band, and then goes through the measurements in order of importance:
 
 1. **Luma resolution:** the response curve from the frequency wedge (1.5 to 5.5 MHz), the -3 and -6 dB points in MHz and TV lines, and the radial-wedge limit.

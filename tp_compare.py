@@ -40,6 +40,7 @@ MARK = {"good": "\u2713", "warn": "\u25b2", "bad": "\u2715"}
 MARK_WORD = {"good": "within the good band", "warn": "within the warning band",
              "bad": "outside both bands"}
 DASH = "\u2013"
+RESPONSE_CHART_FLOOR_DB = -12.0     # the response chart is cut off here
 
 
 class SchemaError(ValueError):
@@ -71,7 +72,9 @@ def load_capture(path: str) -> Dict[str, Any]:
 
 def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
     """Short row labels: the capture file names without the leading
-    tokens most of them share."""
+    tokens most of them share. A token that splits the set into groups
+    (composite / svideo) stays in the label; a lone odd name does not
+    stop the others from being shortened."""
     stems = [os.path.splitext(os.path.basename(c["_meta"]["capture"]))[0]
              for c in captures]
     tokens = [s.split("_") for s in stems]
@@ -82,13 +85,44 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
             if not count:
                 break
             lead, k = count.most_common(1)[0]
-            if k >= 2 and 2 * k > len(stems):
+            rivals = [other for other, m in count.items()
+                      if other != lead and m >= 2 and other[:-1] == lead[:-1]]
+            if k >= 2 and 2 * k > len(stems) and not rivals:
                 prefix = list(lead)
             else:
                 break
     labels = ["_".join(t[len(prefix):] if prefix and t[:len(prefix)] == prefix
                        and len(t) > len(prefix) else t) for t in tokens]
     return labels if len(set(labels)) == len(labels) else stems
+
+
+# How the capture files of a processor comparison are named:
+#   <source>_<link>_<processor>[_<setting>...]_<output>
+# e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi.
+LINKS = {"composite": "composite", "svideo": "S-Video"}
+SOURCES = {"tpgSw2": "test pattern generator",
+           "rp_replay_of_sw2": "replay of a captured waveform"}
+
+
+def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
+    """The fields of a capture file name that follows the convention
+    above, or None for any other name. `source` and `link` are spelled
+    out where the token is known."""
+    tokens = stem.split("_")
+    at = next((i for i, t in enumerate(tokens) if t in LINKS), None)
+    if at is None or at == 0 or len(tokens) < at + 3:
+        return None
+    source = "_".join(tokens[:at])
+    return {"source": SOURCES.get(source, source), "link": LINKS[tokens[at]],
+            "processor": tokens[at + 1], "settings": tokens[at + 2:-1],
+            "output": tokens[-1]}
+
+
+def _is_svideo(c: Dict[str, Any]) -> bool:
+    """True when the capture's file name says the signal reached the
+    processor as S-Video: there was nothing to separate."""
+    stem = os.path.splitext(os.path.basename(_g(c, "_meta", "capture") or ""))[0]
+    return (parse_capture_name(stem) or {}).get("link") == LINKS["svideo"]
 
 
 def _label(c: Dict[str, Any]) -> str:
@@ -153,9 +187,40 @@ def _th(label: str, tip: str = "", **attrs) -> str:
     return f"<th{extra}>{label}</th>"
 
 
+def _color(c: Dict[str, Any], i: int) -> str:
+    return c.get("_color") or SERIES[i % len(SERIES)]
+
+
+def assign_series(captures: List[Dict[str, Any]]) -> None:
+    """Give each capture the colour it wears in every table and chart.
+
+    Up to len(SERIES) captures get a colour each. Beyond that a colour
+    can no longer name a capture, so it names the capture's group
+    instead (how the signal reached the processor, read from the file
+    name) and the charts name a line when it is pointed at."""
+    if len(captures) <= len(SERIES):
+        for i, c in enumerate(captures):
+            c["_color"], c["_group"] = SERIES[i], None
+        return
+    groups: List[str] = []
+    for c in captures:
+        stem = os.path.splitext(os.path.basename(_g(c, "_meta", "capture") or ""))[0]
+        c["_group"] = (parse_capture_name(stem) or {}).get("link") or "other"
+        if c["_group"] not in groups:
+            groups.append(c["_group"])
+    if len(groups) > len(SERIES):
+        groups = ["all captures"]
+        for c in captures:
+            c["_group"] = groups[0]
+    for c in captures:
+        c["_color"] = SERIES[groups.index(c["_group"])]
+
+
 def _name_td(c: Dict[str, Any], i: int) -> str:
+    # a long name may wrap after any underscore
+    name = _e(_label(c)).replace("_", "_<wbr>")
     return (f'<th class="cap" scope="row"><span class="key" '
-            f'style="background:{SERIES[i % len(SERIES)]}"></span>{_e(_label(c))}</th>')
+            f'style="background:{_color(c, i)}"></span>{name}</th>')
 
 
 def _table(head: str, rows: List[str], cls: str = "data") -> str:
@@ -253,16 +318,25 @@ def _chart(cid: str, title: str, x_title: str, y_title: str, datasets: List[Dict
 
 
 def _series_key(captures) -> str:
-    items = "".join(
-        f'<span class="series"><span class="stroke" style="background:'
-        f'{SERIES[i % len(SERIES)]}"></span>{_e(_label(c))}</span>'
-        for i, c in enumerate(captures))
+    def item(color, text):
+        return (f'<span class="series"><span class="stroke" style="background:'
+                f'{color}"></span>{_e(text)}</span>')
+    if any(c.get("_group") for c in captures):
+        seen: Dict[str, Tuple[str, int]] = {}
+        for i, c in enumerate(captures):
+            color, n = seen.get(c["_group"], (_color(c, i), 0))
+            seen[c["_group"]] = (color, n + 1)
+        items = "".join(item(color, f"{group} ({n})") for group, (color, n) in seen.items())
+        items += ('<span class="series hint">one line per capture: point at a line to '
+                  'see which</span>')
+    else:
+        items = "".join(item(_color(c, i), _label(c)) for i, c in enumerate(captures))
     return f'<div class="series-key" aria-label="Series">{items}</div>'
 
 
 def _dataset(c: Dict[str, Any], i: int, points: List[Dict[str, Any]]) -> Dict[str, Any]:
-    return {"label": _label(c), "color": SERIES[i % len(SERIES)],
-            "dash": i >= len(SERIES), "data": points}
+    return {"label": _label(c), "color": _color(c, i), "many": bool(c.get("_group")),
+            "data": points}
 
 
 # =====================================================================
@@ -412,7 +486,12 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         rows.append(f"<tr>{_name_td(c, i)}{''.join(cells)}</tr>")
         notes = capture_notes(c)
         guess = _g(c, "decoder_class", "label")
-        if guess and _g(c, "decoder_class", "decoder_class") != "not_applicable":
+        kind = _g(c, "decoder_class", "decoder_class")
+        if _is_svideo(c):
+            notes.append("S-Video input: luma and colour arrived apart"
+                         + (f", yet the Y/C figures resemble a {guess}"
+                            if guess and kind not in ("component", "not_applicable") else ""))
+        elif guess and kind != "not_applicable":
             notes.append(f"decoder guess: {guess}")
         if notes:
             rows.append('<tr class="notes"><td colspan="16"><span class="notes-label">'
@@ -513,10 +592,19 @@ def render_resolution(captures: List[Dict[str, Any]]) -> str:
                         "note": f"{p['tvl']:.0f} TVL"} if p and p.get("response_db") is not None
                        else {"x": None, "y": None})
         datasets.append(_dataset(c, i, pts))
+    # a notch 50 dB deep would flatten every other curve against the top
+    deep = [d["label"] for d in datasets
+            if any(p["y"] is not None and p["y"] < RESPONSE_CHART_FLOOR_DB for p in d["data"])]
     chart = _chart("chart-resolution", "Luma response from the frequency wedge",
                    "Frequency (MHz)", "Response (dB)", datasets, x_unit=" MHz",
                    y_unit=" dB", ref_lines=[(-3.0, "\u22123 dB"), (-6.0, "\u22126 dB")],
-                   y_max=2.0)
+                   y_min=RESPONSE_CHART_FLOOR_DB if deep else None, y_max=2.0)
+    if chart and deep:
+        chart += (f'<p class="legend">The chart stops at {_num(RESPONSE_CHART_FLOOR_DB, "{:.0f}")}'
+                  f" dB so the \u22123 and \u22126 dB lines stay readable. "
+                  f"{_e(', '.join(deep))} "
+                  f"{'falls' if len(deep) == 1 else 'fall'} below it; the full curve is in "
+                  "the table under the chart.</p>")
 
     # fixed bursts as cross-checks
     burst_rows = []
@@ -1243,14 +1331,26 @@ def render_decoder(captures: List[Dict[str, Any]]) -> str:
         cells = "".join(
             _td(("<b>" if k == best else "") + _num(cands.get(k), "{:.2f}")
                 + ("</b>" if k == best else "")) for k in order)
-        rows.append(f"<tr>{_name_td(c, i)}" + _td(_e(dc.get("label") or DASH), cls="txt")
-                    + _td(_e(dc.get("detail") or ""), cls="txt") + cells + "</tr>")
+        label, detail = dc.get("label") or DASH, dc.get("detail") or ""
+        if _is_svideo(c):
+            # nothing was separated: say what the figures look like, not what the decoder is
+            if best in ("component", "not_applicable", None):
+                label, detail = "none needed (S-Video)", "no sign of Y/C separation"
+            else:
+                detail = (f"S-Video input, yet the figures resemble a {label}: "
+                          f"{detail}" if detail else
+                          f"S-Video input, yet the figures resemble a {label}")
+                label = "none needed (S-Video)"
+        rows.append(f"<tr>{_name_td(c, i)}" + _td(_e(label), cls="txt")
+                    + _td(_e(detail), cls="txt") + cells + "</tr>")
     return _section(
         "decoder", 9, "Decoder guess",
         "What kind of Y/C separation the measurements in section 3 point to. This is an "
         "inference, offered for orientation: each candidate is scored by how many of its "
         "expected signatures are present, and none is reported when no candidate fits "
-        "better than half.", _table(head, rows))
+        "better than half. A capture whose file name says the signal arrived as S-Video "
+        "had nothing to separate; if its figures still resemble a comb filter, the "
+        "processor filtered luma that needed no filtering.", _table(head, rows))
 
 
 # =====================================================================
@@ -1303,6 +1403,16 @@ def render_bands() -> str:
                      rows))
 
 
+def _name_fields(capture_path: Optional[str]) -> List[str]:
+    """Source, link, processor, settings and output for the Sources table."""
+    stem = os.path.splitext(os.path.basename(capture_path or ""))[0]
+    f = parse_capture_name(stem)
+    if not f:
+        return [DASH] * 5
+    return [f["source"], f["link"], f["processor"],
+            ", ".join(f["settings"]) or DASH, f["output"]]
+
+
 def render_sources(captures: List[Dict[str, Any]]) -> str:
     rows = []
     for i, c in enumerate(captures):
@@ -1310,7 +1420,9 @@ def render_sources(captures: List[Dict[str, Any]]) -> str:
         size = meta.get("raster_in") or []
         rows.append(
             f"<tr>{_name_td(c, i)}"
-            + _td(_e(os.path.basename(meta.get("capture") or "")), cls="txt")
+            + "".join(_td(_e(v), cls="txt") for v in _name_fields(meta.get("capture")))
+            + _td(_e(os.path.basename(meta.get("capture") or "")).replace("_", "_<wbr>"),
+                  cls="txt")
             + _td("\u00d7".join(str(v) for v in size) if size else DASH, cls="txt")
             + _td(_e(meta.get("codec_name") or DASH), cls="txt")
             + _td(_e({"standard": "analogue chart", "dvd": "DVD version of the chart"}.get(
@@ -1321,7 +1433,13 @@ def render_sources(captures: List[Dict[str, Any]]) -> str:
             + _td(_e(os.path.basename(c.get("_source_json_path") or "") or DASH), cls="txt")
             + "</tr>")
     return ("<h3>Sources</h3>"
-            + _table("<tr><th>Capture</th><th>File</th><th>Raster</th><th>Codec</th>"
+            '<p class="legend">The first five columns are read from the file name, where '
+            "it follows <code>source_link_processor_settings_output</code>: what produced "
+            "the chart signal, how it reached the processor, the processor and its "
+            "settings, and how the processor's output was captured.</p>"
+            + _table("<tr><th>Capture</th><th>Signal source</th><th>Link</th>"
+                     "<th>Processor</th><th>Settings</th><th>Output</th>"
+                     "<th>File</th><th>Raster</th><th>Codec</th>"
                      "<th>Chart</th><th>Frame</th><th>Measurement file</th></tr>", rows))
 
 
@@ -1380,6 +1498,8 @@ nav.toc { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
 nav.toc a { color: var(--text-2); margin-right: 14px; white-space: nowrap; }
 a { color: #6aabf1; }
 .scroll { overflow-x: auto; }
+.scroll.fits { overflow-x: visible; }
+.scroll.fits thead th { position: sticky; z-index: 2; box-shadow: 0 1px 0 var(--line); }
 table.data { border-collapse: collapse; margin: 10px 0; font-variant-numeric: tabular-nums; }
 table.data th, table.data td { border: 1px solid var(--line); padding: 5px 9px;
   vertical-align: top; }
@@ -1390,9 +1510,11 @@ table.data thead th[title] { text-decoration: underline dotted var(--muted);
 table.data thead th.grp { font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase;
   color: var(--text-2); }
 table.data th.cap { text-align: left; font-weight: 600; color: var(--text-strong);
-  background: var(--surface); white-space: nowrap; }
+  background: var(--surface); min-width: 22ch; overflow-wrap: break-word;
+  position: relative; padding-left: 26px; }
+table.data th.cap .key { position: absolute; left: 9px; top: 0.85em; margin: 0; }
 table.data td.num { text-align: right; white-space: nowrap; }
-table.data td.txt { text-align: left; max-width: 34ch; overflow-wrap: anywhere; }
+table.data td.txt { text-align: left; max-width: 34ch; overflow-wrap: break-word; }
 table.data td.g-good { background: rgba(10,172,35,0.09); }
 table.data td.g-warn { background: rgba(251,179,21,0.11); }
 table.data td.g-bad  { background: rgba(220,60,61,0.16); }
@@ -1418,6 +1540,7 @@ figure.chart.third { flex: 1 1 320px; max-width: 480px; }
 figure.chart.third .canvas-wrap { height: 250px; }
 .series-key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12.5px;
   color: var(--text-2); margin: 14px 0 4px; }
+.series-key .hint { color: var(--muted); }
 .series-key .stroke { display: inline-block; width: 18px; height: 3px; border-radius: 2px;
   vertical-align: middle; margin-right: 6px; }
 .figs { margin: 14px 0; }
@@ -1508,24 +1631,40 @@ _CHART_JS = r"""
   function fmt(v, digits) {
     return (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits);
   }
+  // With more captures than colours a line is named by pointing at it:
+  // the nearest one is drawn heavier and the tooltip carries its name.
+  function pointAt(event, active, chart) {
+    var at = active.length ? active[0].datasetIndex : -1;
+    if (chart.$pointed === at) return;
+    chart.$pointed = at;
+    chart.data.datasets.forEach(function (d, k) {
+      d.borderWidth = k === at ? 3 : 1.25;
+      d.order = k === at ? 0 : 1;
+    });
+    chart.update('none');
+  }
   charts.forEach(function (cfg) {
     var el = document.getElementById(cfg.id);
     if (!el) return;
+    var many = cfg.datasets.some(function (d) { return d.many; });
     new Chart(el, {
       type: 'line',
       data: {
         datasets: cfg.datasets.map(function (d) {
           return {
             label: d.label, data: d.data, borderColor: d.color, backgroundColor: d.color,
-            borderWidth: 2, borderDash: d.dash ? [6, 3] : [],
-            pointRadius: cfg.markers ? 4 : 0, pointBorderColor: surface, pointBorderWidth: 2,
+            borderWidth: many ? 1.25 : 2, order: 1,
+            pointRadius: cfg.markers ? (many ? 2.5 : 4) : 0, pointBorderColor: surface,
+            pointBorderWidth: many ? 1 : 2,
             pointHoverRadius: 4, pointHitRadius: 12, tension: 0, spanGaps: false
           };
         })
       },
       options: {
         parsing: false, responsive: true, maintainAspectRatio: false, animation: false,
-        interaction: { mode: 'index', intersect: false },
+        interaction: many ? { mode: 'nearest', axis: 'xy', intersect: false }
+                          : { mode: 'index', intersect: false },
+        onHover: many ? pointAt : undefined,
         scales: {
           x: { type: 'linear',
                title: { display: true, text: cfg.xTitle, color: ink },
@@ -1556,6 +1695,32 @@ _CHART_JS = r"""
       plugins: [crosshair, refLines]
     });
   });
+})();
+"""
+
+# A long table keeps its headings in view while the page scrolls. That
+# only works when the table is not in a sideways-scrolling box, so the
+# box is given up wherever the table fits the page.
+_HEAD_JS = r"""
+(function () {
+  function fit() {
+    document.querySelectorAll('.scroll').forEach(function (box) {
+      var table = box.querySelector('table');
+      if (!table || !table.tHead) return;
+      box.classList.remove('fits');
+      var fits = table.scrollWidth <= box.clientWidth + 1;
+      box.classList.toggle('fits', fits);
+      var top = 0;
+      Array.prototype.forEach.call(table.tHead.rows, function (row) {
+        Array.prototype.forEach.call(row.cells, function (th) {
+          th.style.top = fits ? top + 'px' : '';
+        });
+        top += row.getBoundingClientRect().height;
+      });
+    });
+  }
+  fit();
+  window.addEventListener('resize', fit);
 })();
 """
 
@@ -1661,6 +1826,7 @@ def render_page(captures: List[Dict[str, Any]]) -> str:
     captures = [dict(c) for c in captures]
     for c, label in zip(captures, capture_labels(captures)):
         c["_label"] = label
+    assign_series(captures)
     del _CHARTS[:]
     body = "".join(part for part in (
         render_glance(captures), render_resolution(captures), render_levels(captures),
@@ -1689,6 +1855,7 @@ reported as fact and does not count against a capture.</p>
 {body}
 <script>{_CHART_JS.replace("__CHARTS__", charts_json)}</script>
 <script>{_ZOOM_JS}</script>
+<script>{_HEAD_JS}</script>
 </body></html>
 """
 
