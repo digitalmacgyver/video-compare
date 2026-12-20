@@ -379,11 +379,81 @@ def test_capture_names_are_read_into_their_fields():
                  ">syncmodeTbc</td>", ">sdi</td>"):
         assert cell in app, cell
     html = tp_compare.render_page([_cap("snellmhd_svideo_pedOn_nrOff"),
-                                   _cap("snellmhd_composite_pedOn_nrOn")])
+                                   _cap("snellmhd_composite_pedOn_nrOff")])
     assert ">pedOn, nrOff</td>" in _section(html, "appendix")
     rows = list(_glance_rows(html).values())
     assert [r[:2] for r in rows] == [["snellmhd", "s-video"], ["snellmhd", "composite"]], rows
     assert "None" not in _section(html, "appendix")
+
+
+def test_file_names_that_break_the_convention_or_lack_a_partner_are_listed():
+    C = tp_compare.check_capture_names
+    good = ["tpgSw2_composite_Snell-IQ_sdi", "tpgSw2_svideo_Snell-IQ_sdi",
+            "tpgSw2_composite_DPS-470_syncmodeTbc_tbcExtreme_sdi",
+            "tpgSw2_svideo_DPS-470_syncmodeTbc_tbcExtreme_sdi"]
+    assert C(good) == []
+    # a misspelled setting and a misspelled device: each reported once, with the difference
+    found = C(good + ["tpgSw2_composite_Leitch-X75_tbdOn_sdi", "tpgSw2_svideo_Leitch-X75_tbcOn_sdi",
+                      "tpgSw2_composite_DataVideo-Converter_component",
+                      "tpgSw2_svideo_DataVideo-Convverter_component"])
+    assert len(found) == 2, found
+    assert any("'tbdOn' against 'tbcOn'" in f and "probably misspelled" in f for f in found)
+    assert any("'DataVideo-Converter' against 'DataVideo-Convverter'" in f for f in found)
+    # a setting named in one of the two only
+    found = C(good + ["tpgSw2_composite_DPS-470_syncmodeSyn_tbcNormal_sdi",
+                      "tpgSw2_svideo_DPS-470_syncmodeSyn_sdi"])
+    assert len(found) == 1 and "'tbcNormal' only in the composite name" in found[0], found
+    # nothing like it on the other input
+    found = C(good + ["tpgSw2_svideo_AJA-FS1_sdi"])
+    assert found == ["tpgSw2_svideo_AJA-FS1_sdi: no composite capture of the same device, "
+                     "settings and output."], found
+    # names that do not follow the convention at all
+    for name, why in (("tpg_composite_X_sdi", "starts with 'tpg'"),
+                      ("tpgSw2_rgb_X_sdi", "second field"),
+                      ("tpgSw2_composite_X_sdi1", "ends with 'sdi1'"),
+                      ("tpgSw2_composite_sdi", "fewer than four"),
+                      ("tpgSw2_composite_X__sdi", "empty field")):
+        found = C(good + [name])
+        assert len(found) == 1 and found[0].startswith(name + ":") and why in found[0], found
+    # shown with the sources only when asked for
+    caps = [_cap("tpgSw2_composite_Leitch-X75_tbdOn_sdi"), _cap("tpgSw2_svideo_Leitch-X75_tbcOn_sdi")]
+    assert "File names." not in tp_compare.render_page(caps)
+    app = _section(tp_compare.render_page(caps, check_names=True), "appendix")
+    assert "File names." in app and "against" in app and "<li>" in app
+    clean = _section(tp_compare.render_page([_cap(n) for n in good], check_names=True), "appendix")
+    assert "Every name follows the convention" in clean and "<li>" not in clean
+
+
+def test_a_device_with_several_settings_is_numbered():
+    names = ["tpgSw2_composite_DPS-470_syncmodeSyn_sdi", "tpgSw2_composite_DPS-470_syncmodeTbc_sdi",
+             "tpgSw2_svideo_DPS-470_syncmodeSyn_sdi", "tpgSw2_svideo_DPS-470_syncmodeTbc_sdi",
+             "tpgSw2_composite_Snell-IQ_sdi", "tpgSw2_svideo_Snell-IQ_sdi",
+             "tpgSw2_composite_AJA-FS1_x_sdi", "tpgSw2_svideo_AJA-FS1_sdi", "sw2_dvdrip_sample"]
+    caps = [_cap(n) for n in names]
+    assert tp_compare.device_names(caps) == [
+        "DPS-470 (1)", "DPS-470 (2)", "DPS-470 (1)", "DPS-470 (2)", "Snell-IQ", "Snell-IQ",
+        "AJA-FS1 (2)", "AJA-FS1 (1)", None]          # no settings sorts first
+    html = tp_compare.render_page(caps)
+    rows = list(_glance_rows(html).values())
+    assert [r[0] for r in rows[:5]] == ["dps-470 (1)", "dps-470 (2)", "dps-470 (1)",
+                                        "dps-470 (2)", "snell-iq"], rows
+    glance = _section(html, "glance")
+    assert "<b>Devices.</b>" in glance
+    assert "DPS-470 (2) is <code>syncmodeTbc</code>" in glance
+    assert "AJA-FS1 (1) is <code>no settings named</code>" in glance
+    assert 'title="syncmodeSyn"' in glance
+    assert ">DPS-470 (2)</td>" in _section(html, "appendix")
+    # long names may wrap at a hyphen, an underscore or between two long words
+    B = tp_compare._breakable
+    assert B("DataVideo-StandardsConverter_x") == (
+        "DataVideo-<wbr>Standards<wbr>Converter_<wbr>x")
+    assert B("DPS-470_pedOn_syncmodeTbc_tbcNormal") == (
+        "DPS-<wbr>470_<wbr>pedOn_<wbr>syncmodeTbc_<wbr>tbcNormal")
+    assert B("a<b") == "a&lt;b"
+    # one group of settings for each device: no numbers, no legend line
+    plain = tp_compare.render_page([_cap("tpgSw2_composite_Snell-IQ_sdi"),
+                                    _cap("tpgSw2_svideo_Snell-IQ_sdi")])
+    assert "<b>Devices.</b>" not in plain
 
 
 def test_names_are_escaped_in_html_and_in_the_chart_script():
@@ -877,6 +947,8 @@ TESTS = [
     test_clipping_sorts_and_places_by_how_much_is_clipped,
     test_more_captures_than_colors_are_colored_by_how_the_signal_arrived,
     test_an_svideo_capture_is_not_given_a_decoder_guess,
+    test_file_names_that_break_the_convention_or_lack_a_partner_are_listed,
+    test_a_device_with_several_settings_is_numbered,
     test_names_are_escaped_in_html_and_in_the_chart_script,
     test_ideal_capture_is_all_good_with_nothing_to_note,
     test_gain_error_is_signed_and_marked,

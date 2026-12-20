@@ -133,6 +133,103 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
             "settings": tokens[at + 1:], "output": None}
 
 
+STANDARD_SOURCE = "tpgSw2"
+STANDARD_OUTPUTS = ("sdi", "component")
+_NEAR_NAME = 0.75                 # how alike two unpartnered names are to be called a pair
+
+
+def _stem(c: Dict[str, Any]) -> str:
+    return os.path.splitext(os.path.basename(_g(c, "_meta", "capture") or ""))[0]
+
+
+def check_capture_names(stems: List[str]) -> List[str]:
+    """What is wrong with a set of capture file names that should follow
+    tpgSw2_<link>_<device>[_<setting>...]_<output> and come in pairs, one
+    composite and one S-Video for each device, settings and output. One
+    sentence per problem; an empty list when there is none. Two names
+    left without a partner that are nearly alike are reported together,
+    with where they differ: one of them is probably misspelled."""
+    problems: List[str] = []
+    kinds: Dict[Tuple[str, ...], Dict[str, List[str]]] = {}
+    for stem in stems:
+        t = stem.split("_")
+        wrong = []
+        if t[0] != STANDARD_SOURCE:
+            wrong.append(f"starts with '{t[0]}', not '{STANDARD_SOURCE}'")
+        if len(t) < 2 or t[1] not in LINKS:
+            wrong.append("its second field is not 'composite' or 'svideo'")
+        if t[-1] not in STANDARD_OUTPUTS:
+            wrong.append(f"ends with '{t[-1]}', not 'sdi' or 'component'")
+        if len(t) < 4:
+            wrong.append("has fewer than four fields")
+        if any(not field for field in t):
+            wrong.append("has an empty field (a doubled or stray underscore)")
+        if wrong:
+            problems.append(f"{stem}: " + "; ".join(wrong) + ".")
+            continue
+        kinds.setdefault(tuple(t[2:]), {}).setdefault(t[1], []).append(stem)
+    alone: Dict[str, List[Tuple[str, ...]]] = {link: [] for link in LINKS}
+    for kind, by_link in kinds.items():
+        for link, names in by_link.items():
+            if len(names) > 1:
+                problems.append(f"{names[0]}: {len(names)} files have this name.")
+        if len(by_link) == 1:
+            alone[next(iter(by_link))].append(kind)
+    from difflib import SequenceMatcher
+    alike = sorted(((SequenceMatcher(None, "_".join(a), "_".join(b)).ratio(), a, b)
+                    for a in alone["composite"] for b in alone["svideo"]), reverse=True)
+    paired = set()
+    name_of = lambda kind, link: kinds[kind][link][0]
+    for score, a, b in alike:
+        if score < _NEAR_NAME or a in paired or b in paired:
+            continue
+        paired.update((a, b))
+        if len(a) == len(b):
+            differ = "; ".join(f"'{x}' against '{y}'" for x, y in zip(a, b) if x != y)
+            why = f"they differ only in {differ}, so one is probably misspelled"
+        else:
+            extra = [f"'{x}' only in the composite name" for x in a if x not in b] + [
+                f"'{y}' only in the S-Video name" for y in b if y not in a]
+            why = "their settings differ: " + ", ".join(extra)
+        problems.append(f"{name_of(a, 'composite')} and {name_of(b, 'svideo')} are not a "
+                        f"pair although they are nearly alike: {why}.")
+    for link, other in (("composite", "S-Video"), ("svideo", "composite")):
+        for kind in alone[link]:
+            if kind not in paired:
+                problems.append(f"{name_of(kind, link)}: no {other} capture of the same "
+                                "device, settings and output.")
+    return problems
+
+
+def device_names(captures: List[Dict[str, Any]]) -> List[Optional[str]]:
+    """The device of each capture, from its file name (None where the
+    name does not say). A device captured with more than one group of
+    settings is numbered, "DPS-470 (1)", "DPS-470 (2)", one number for
+    each different settings string, in their sorted order."""
+    fields = [_capture_fields(c) for c in captures]
+    groups: Dict[str, List[str]] = {}
+    for f in fields:
+        if f:
+            groups.setdefault(f["processor"], [])
+            key = "_".join(f["settings"])
+            if key not in groups[f["processor"]]:
+                groups[f["processor"]].append(key)
+    out: List[Optional[str]] = []
+    for f in fields:
+        if not f:
+            out.append(None)
+            continue
+        keys = sorted(groups[f["processor"]])
+        out.append(f["processor"] if len(keys) < 2
+                   else f'{f["processor"]} ({keys.index("_".join(f["settings"])) + 1})')
+    return out
+
+
+def _device(c: Dict[str, Any]) -> Optional[str]:
+    """The capture's device as the report names it (see device_names)."""
+    return c.get("_device") or (_capture_fields(c) or {}).get("processor")
+
+
 def _capture_fields(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The fields of the capture's file name, or None when it does not
     follow the convention."""
@@ -579,6 +676,28 @@ RANK_TIP = ("The average of this capture's place in each column to the right: 1 
             "Lower is better.")
 
 
+def _breakable(name: str) -> str:
+    """A name for a narrow table cell: it may wrap after an underscore
+    or a hyphen, and between two long words run together
+    (StandardsConverter), but not inside a setting such as pedOn."""
+    return re.sub(r"([_-])(?=.)|(?<=[a-z]{4})(?=[A-Z][a-z]{3})", r"\1<wbr>", _e(name))
+
+
+def _numbered_devices(captures: List[Dict[str, Any]]) -> str:
+    """What the number after a device stands for, as a legend line."""
+    numbered: Dict[str, str] = {}
+    for c in captures:
+        f, device = _capture_fields(c), _device(c)
+        if f and device and device != f["processor"]:
+            numbered[device] = "_".join(f["settings"]) or "no settings named"
+    if not numbered:
+        return ""
+    return ('<p class="legend"><b>Devices.</b> A device captured with more than one group '
+            "of settings is numbered: "
+            + "; ".join(f"{_e(d)} is <code>{_e(numbered[d])}</code>" for d in sorted(numbered))
+            + ".</p>")
+
+
 def render_glance(captures: List[Dict[str, Any]]) -> str:
     groups = [("Luma resolution", 2), ("Luma levels", 3), ("Y/C separation", 3),
               ("Color", 3), ("Chroma", 2), ("Transient", 1), ("Vertical", 1)]
@@ -637,18 +756,20 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
             f"{groups_of[k].lower()}, {cols[k][0]}: {places[k][i]}"
             for k in range(len(cols)) if places[k][i] is not None) if mine else ""
         name = _capture_fields(c)
-        device = name["processor"] if name else _label(c)
+        device = _device(c) or _label(c)
         link = name["link"] if name else None
+        settings = (", ".join(name["settings"]) or "no settings named") if name else ""
         cells = [
-            f'<th class="dev" scope="row" data-v="{_e(device.lower())}"><span class="key" '
-            f'style="background:{_color(c, i)}"></span>'
-            f'{_e(device).replace("_", "_<wbr>")}</th>',
+            f'<th class="dev" scope="row" data-v="{_e(device.lower())}"'
+            + (f' title="{_e(settings)}"' if settings else "")
+            + f'><span class="key" style="background:{_color(c, i)}"></span>'
+            f'{_breakable(device)}</th>',
             _sort_attr(_td(_e(link or DASH), cls="txt"), link.lower() if link else None),
             _sort_attr(_td(_num(rank, "{:.1f}"), cls="num rank", tip=rank_tip),
                        None if rank is None else round(rank, 4)),
             *[_sort_attr(cell, value) for cell, value, _ in table[i]],
             f'<th class="cap" scope="row" data-v="{_e(_label(c).lower())}">'
-            f'{_e(_label(c)).replace("_", "_<wbr>")}</th>',
+            f'{_breakable(_label(c))}</th>',
         ]
         notes = capture_notes(c)
         guess = _g(c, "decoder_class", "label")
@@ -671,6 +792,7 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
           " meaning. Cells without a mark are facts, not grades. Everything from"
           " Y/C separation onward is measured relative to the capture's own levels,"
           " so a level error is counted once.</p>"
+        + _numbered_devices(captures) +
         '<p class="legend"><b>Sorting.</b> Click a column heading to sort the table by it, '
         "highest figure first; click it again for lowest first. A capture's notes move "
         "with it.</p>"
@@ -1579,24 +1701,36 @@ def render_bands() -> str:
                      rows))
 
 
-def _name_fields(capture_path: Optional[str]) -> List[str]:
+def _name_fields(c: Dict[str, Any]) -> List[str]:
     """Source, link, processor, settings and output for the Sources table."""
-    stem = os.path.splitext(os.path.basename(capture_path or ""))[0]
-    f = parse_capture_name(stem)
+    f = _capture_fields(c)
     if not f:
         return [DASH] * 5
-    return [f["source"] or DASH, f["link"], f["processor"],
+    return [f["source"] or DASH, f["link"], _device(c),
             ", ".join(f["settings"]) or DASH, f["output"] or DASH]
 
 
-def render_sources(captures: List[Dict[str, Any]]) -> str:
+def _name_problems(captures: List[Dict[str, Any]]) -> str:
+    problems = check_capture_names([_stem(c) for c in captures])
+    if not problems:
+        return ('<p class="legend"><b>File names.</b> Every name follows the convention '
+                "and every device, settings and output has one composite and one "
+                "S-Video capture.</p>")
+    return ('<p class="legend"><b>File names.</b> Names should follow '
+            "<code>tpgSw2_link_device_settings_output</code>, one composite and one "
+            "S-Video capture for each device, settings and output. These do not:</p>"
+            '<ul class="legend">' + "".join(
+                f"<li>{_e(p).replace('_', '_<wbr>')}</li>" for p in problems) + "</ul>")
+
+
+def render_sources(captures: List[Dict[str, Any]], check_names: bool = False) -> str:
     rows = []
     for i, c in enumerate(captures):
         meta = c.get("_meta") or {}
         size = meta.get("raster_in") or []
         rows.append(
             f"<tr>{_name_td(c, i)}"
-            + "".join(_td(_e(v), cls="txt") for v in _name_fields(meta.get("capture")))
+            + "".join(_td(_e(v), cls="txt") for v in _name_fields(c))
             + _td(_e(os.path.basename(meta.get("capture") or "")).replace("_", "_<wbr>"),
                   cls="txt")
             + _td("\u00d7".join(str(v) for v in size) if size else DASH, cls="txt")
@@ -1613,14 +1747,16 @@ def render_sources(captures: List[Dict[str, Any]]) -> str:
             "it follows <code>source_link_processor_settings_output</code>: what produced "
             "the chart signal, how it reached the processor, the processor and its "
             "settings, and how the processor's output was captured.</p>"
+            + (_name_problems(captures) if check_names else "")
             + _table("<tr><th>Capture</th><th>Signal source</th><th>Link</th>"
                      "<th>Processor</th><th>Settings</th><th>Output</th>"
                      "<th>File</th><th>Raster</th><th>Codec</th>"
                      "<th>Chart</th><th>Frame</th><th>Measurement file</th></tr>", rows))
 
 
-def render_appendix(captures: List[Dict[str, Any]]) -> str:
-    return ('<section id="appendix"><h2>Appendix</h2>' + render_sources(captures)
+def render_appendix(captures: List[Dict[str, Any]], check_names: bool = False) -> str:
+    return ('<section id="appendix"><h2>Appendix</h2>'
+            + render_sources(captures, check_names)
             + render_bands() + render_sampling(captures) + "</section>")
 
 
@@ -2105,21 +2241,22 @@ _SECTIONS = [("glance", "At a glance"), ("resolution", "1 Luma resolution"),
              ("appendix", "Appendix"), ("measures", "Reading the measures")]
 
 
-def render_page(captures: List[Dict[str, Any]]) -> str:
+def render_page(captures: List[Dict[str, Any]], check_names: bool = False) -> str:
     """The whole report. Raises SchemaError for a capture measured by an
-    older tp_measure."""
+    older tp_measure. `check_names` lists, with the sources, the file
+    names that break the naming convention or lack a partner."""
     for c in captures:
         check_schema(c, c.get("_source_json_path"))
     captures = [dict(c) for c in captures]
-    for c, label in zip(captures, capture_labels(captures)):
-        c["_label"] = label
+    for c, label, device in zip(captures, capture_labels(captures), device_names(captures)):
+        c["_label"], c["_device"] = label, device
     assign_series(captures)
     del _CHARTS[:]
     body = "".join(part for part in (
         render_glance(captures), render_resolution(captures), render_levels(captures),
         render_yc(captures), render_color(captures), render_chroma_resolution(captures),
         render_transient(captures), render_vertical(captures), render_position(captures),
-        render_decoder(captures), render_appendix(captures), render_measures()))
+        render_decoder(captures), render_appendix(captures, check_names), render_measures()))
     present = [(sid, name) for sid, name in _SECTIONS if f'<section id="{sid}">' in body]
     toc = "".join(f'<a href="#{sid}">{_e(name)}</a>' for sid, name in present)
     n = len(captures)
@@ -2155,14 +2292,20 @@ def _main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("inputs", nargs="+", help="per-capture JSON files from tp_measure")
     p.add_argument("--output", required=True, help="output HTML path")
+    p.add_argument("--check-names", action="store_true",
+                   help="list the capture file names that break the naming convention "
+                        "or lack a composite or S-Video partner, here and in the report")
     args = p.parse_args()
     try:
         captures = [load_capture(path) for path in args.inputs]
     except SchemaError as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(2)
+    if args.check_names:
+        for problem in check_capture_names([_stem(c) for c in captures]):
+            print(f"file name: {problem}")
     with open(args.output, "w") as f:
-        f.write(render_page(captures))
+        f.write(render_page(captures, check_names=args.check_names))
     print(f"wrote {args.output} ({len(captures)} captures)")
 
 

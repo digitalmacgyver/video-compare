@@ -149,6 +149,9 @@ def main() -> None:
                    help="frame index to sample (default 60)")
     p.add_argument("--no-overlays", action="store_true",
                    help="skip overlay/fiducial sidecar PNG generation")
+    p.add_argument("--check-names", action="store_true",
+                   help="list the capture file names that break the naming convention "
+                        "or lack a composite or S-Video partner, here and in the report")
     args = p.parse_args()
 
     patterns = [s.strip() for s in args.pattern.split(",") if s.strip()]
@@ -179,7 +182,11 @@ def main() -> None:
     import tp_compare
     captures_data = [tp_compare.load_capture(path) for path in json_paths]
 
-    html = tp_compare.render_page(captures_data)
+    if args.check_names:
+        for problem in tp_compare.check_capture_names(
+                [os.path.splitext(os.path.basename(cap))[0] for cap in captures]):
+            print(f"file name: {problem}")
+    html = tp_compare.render_page(captures_data, check_names=args.check_names)
     with open(args.output, "w") as f:
         f.write(html)
     print(f"wrote {args.output} ({len(captures_data)} captures)")
