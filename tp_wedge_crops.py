@@ -69,8 +69,63 @@ def _label_strip(width_px: int) -> np.ndarray:
     return label
 
 
+WEDGE_SUFFIX = "_wedge.png"
+WEDGE_DIFFERENCE_SUFFIX = "_wedge_diff.png"
+
+
+def _wedge_box_on_chart() -> Tuple[int, int, int, int]:
+    """The wedge column in chart pixels, as (x0, y0, x1, y1)."""
+    w = tp_chart.WEDGE_COLUMN
+    return (int(round(w["x"])), int(round(w["y_top"])),
+            int(round(w["x"] + w["width"])), int(round(w["y_bottom"])))
+
+
+def _labeled(crop: np.ndarray) -> np.ndarray:
+    """The crop at 4x beside the frequency scale."""
+    import cv2
+    h, w = crop.shape[:2]
+    crop_up = cv2.resize(crop, (w * _UPSCALE, h * _UPSCALE), interpolation=cv2.INTER_NEAREST)
+    label = _label_strip(width_px=80)
+    if label.shape[0] != crop_up.shape[0]:
+        label = cv2.resize(label, (label.shape[1], crop_up.shape[0]),
+                           interpolation=cv2.INTER_NEAREST)
+    return np.concatenate([crop_up, label], axis=1)
+
+
+def ideal(variant: str = "standard") -> np.ndarray:
+    """The same picture from the synthesized chart."""
+    Y, U, V = tp_synthesize.synthesize(variant=variant)
+    x0, y0, x1, y1 = _wedge_box_on_chart()
+    return _labeled(tp_synthesize._yuv422p10_to_bgr8(Y, U, V)[y0:y1, x0:x1].copy())
+
+
+def difference(Y, U, V, data) -> np.ndarray:
+    """|capture - ideal| over the wedge, black where they agree, after
+    the capture's position and levels are matched to the chart (see
+    tp_overview_crops.box_difference). `Y, U, V` are the capture on the
+    chart canvas."""
+    import tp_overview_crops as oc
+    x0, y0, x1, y1 = _wedge_box_on_chart()
+    M, variant = oc._placement(data)
+    bgr = oc._capture_bgr(Y, U, V, data, True)
+    ideal_bgr = oc._ideal_bgr(bgr.shape[1], bgr.shape[0], variant)
+    diff, _ = oc.box_difference(bgr, ideal_bgr, M, (x0, y0, x1 - x0, y1 - y0))
+    return _labeled(diff)
+
+
+def build_with_difference(capture_path: str, json_path: str,
+                          frame_index: int = 60) -> Tuple[np.ndarray, np.ndarray]:
+    """(wedge picture, its difference from the ideal) for one capture."""
+    with open(json_path) as f:
+        data = json.load(f)
+    Y_raw, U_raw, V_raw, _ = tp_measure.extract_frame(capture_path, frame_index)
+    Y, U, V = tp_measure.canvas_for(Y_raw, U_raw, V_raw, data)
+    return build(capture_path, json_path, frame_index, planes=(Y, U, V)), \
+        difference(Y, U, V, data)
+
+
 def build(capture_path: str, json_path: str,
-          frame_index: int = 60) -> np.ndarray:
+          frame_index: int = 60, planes=None) -> np.ndarray:
     """Build the wedge composite for a single capture.
 
     Returns a BGR ndarray ready to imwrite as a PNG.
@@ -80,9 +135,11 @@ def build(capture_path: str, json_path: str,
     M = np.asarray(data["_meta"]["registration"]["affine"],
                    dtype=np.float32)
 
-    Y_raw, U_raw, V_raw, _ = tp_measure.extract_frame(capture_path,
-                                                      frame_index)
-    Y, U, V = tp_measure.canvas_for(Y_raw, U_raw, V_raw, data)
+    if planes is None:
+        Y_raw, U_raw, V_raw, _ = tp_measure.extract_frame(capture_path,
+                                                          frame_index)
+        planes = tp_measure.canvas_for(Y_raw, U_raw, V_raw, data)
+    Y, U, V = planes
     bgr = tp_synthesize._yuv422p10_to_bgr8(Y, U, V)
 
     x0, y0, x1, y1 = _wedge_box_in_capture(M)

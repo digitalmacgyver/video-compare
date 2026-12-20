@@ -575,6 +575,31 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   band. dps shows that kind beside the bottom of the frequency wedge (about 1.2% RMS, 3 to
   14 px beyond the fan at 5.2 to 5.4 MHz, alternating pixel to pixel). It is noted in the
   report and deliberately not measured yet: further artifacts are to be taken as a batch.
+- **Changes asked for after the first 36-capture report (2026-12-19).** These revise the
+  "no overall score" decision above at the user's request.
+  - The at-a-glance table leads with Device, Input and **Rank**, and ends with the capture
+    name. Rank is the mean of the capture's place in each of the fifteen columns: places
+    are taken on the figures as printed, best first (nearest zero for an error, highest
+    for a resolution point, fewest ends clipped), ties share a place and the next place
+    counts everyone ahead (`tp_compare.ordinal_places`). A capture is not placed in a
+    column it has no figure for. Every column weighs the same.
+  - Every column sorts on a click (highest first, then lowest); each capture is its own
+    `<tbody>` so its notes row moves with it.
+  - Each crop has a difference image (`*_diff.png`): |capture - ideal|, black where they
+    agree. The capture is resampled onto the chart first with a 48-tap windowed sinc
+    along the line (OpenCV's Lanczos takes about a tenth off 5.5 MHz stripes for a
+    fractional shift, which would show as a difference the capture does not have), and,
+    for every crop but the levels one, its fitted black level, luma gain and chroma gain
+    are taken out. The measured position is a fit to the whole chart and was found
+    0.35 px out at the wedge on the DVD source, enough to light up every fine stripe, so
+    each chart box is then nudged along the line, by at most 1 px, to where it differs
+    least (`tp_overview_crops.box_difference`). The drawn chart is not band-limited and
+    its wedge ends at a hard, stepped edge where the real one fades, so even a clean
+    source leaves faint outlines there. Clicking a crop swaps it with its difference; clicking
+    the ideal switches the row.
+  - With more captures than colors each chart is drawn once per input group on a common
+    vertical scale, and the tooltip names every line within 7 px of the pointer.
+  - American spellings throughout, including the measurement files' keys (schema 4).
 - The report ends with an appendix that explains each unit it uses, with one row of
   pictures per unit drawn from the synthesized chart by `tp_explain.py` (a burst at 0, -3
   and -6 dB, a pulse with 2 and 5% ringing, and so on).

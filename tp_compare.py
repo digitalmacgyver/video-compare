@@ -118,11 +118,17 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
             "output": tokens[-1]}
 
 
+def _capture_fields(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The fields of the capture's file name, or None when it does not
+    follow the convention."""
+    stem = os.path.splitext(os.path.basename(_g(c, "_meta", "capture") or ""))[0]
+    return parse_capture_name(stem)
+
+
 def _is_svideo(c: Dict[str, Any]) -> bool:
     """True when the capture's file name says the signal reached the
     processor as S-Video: there was nothing to separate."""
-    stem = os.path.splitext(os.path.basename(_g(c, "_meta", "capture") or ""))[0]
-    return (parse_capture_name(stem) or {}).get("link") == LINKS["svideo"]
+    return (_capture_fields(c) or {}).get("link") == LINKS["svideo"]
 
 
 def _label(c: Dict[str, Any]) -> str:
@@ -253,11 +259,15 @@ def _ideal_crop(suffix: str) -> str:
         try:
             import cv2
             import tp_overview_crops
+            import tp_wedge_crops
             suffixes = tp_overview_crops.output_suffixes()
-            for key, image in tp_overview_crops.ideal().items():
+            images = {suffixes[key]: image
+                      for key, image in tp_overview_crops.ideal().items()}
+            images[tp_wedge_crops.WEDGE_SUFFIX] = tp_wedge_crops.ideal()
+            for suffix, image in images.items():
                 ok, png = cv2.imencode(".png", image)
                 if ok:
-                    _IDEAL_CROPS[suffixes[key]] = (
+                    _IDEAL_CROPS[suffix] = (
                         "data:image/png;base64,"
                         + base64.b64encode(png.tobytes()).decode("ascii"))
         except Exception:               # the report is still complete without it
@@ -265,22 +275,48 @@ def _ideal_crop(suffix: str) -> str:
     return _IDEAL_CROPS.get(suffix, "")
 
 
+# Crops compared with the ideal as delivered; the others have the
+# capture's levels matched to the chart first (tp_overview_crops).
+_DIFFERENCE_AS_DELIVERED = ("_overview_levels.png",)
+
+
 def _figures(captures, suffix: str, caption: str, cls: str = "") -> str:
     """One image per capture, side by side, after the same crop from the
-    ideal chart where there is one."""
+    ideal chart where there is one. Where a capture has a difference
+    image for the crop, clicking its picture swaps the two."""
     figs = []
+    swaps = 0
     for c in captures:
         url = _sidecar(c, suffix)
-        if url:
-            figs.append(f'<figure class="{cls}"><img src="{url}" alt="{_e(caption)}: '
-                        f'{_e(_label(c))}"><figcaption>{_e(_label(c))}</figcaption></figure>')
+        if not url:
+            continue
+        diff = _sidecar(c, suffix[:-len(".png")] + "_diff.png")
+        swap = ""
+        if diff:
+            swaps += 1
+            swap = (f' class="swap" data-other="{diff}" role="button" tabindex="0" '
+                    f'aria-pressed="false" title="Click for the difference from the ideal '
+                    f'chart; click again for the capture"')
+        figs.append(f'<figure class="{cls}"><img src="{url}"{swap} alt="{_e(caption)}: '
+                    f'{_e(_label(c))}"><figcaption>{_e(_label(c))}</figcaption></figure>')
     if not figs:
         return ""
     ref = _ideal_crop(suffix)
     if ref:
-        figs.insert(0, f'<figure class="{cls} ideal"><img src="{ref}" alt="{_e(caption)}: '
-                       f'{IDEAL_LABEL}"><figcaption>{IDEAL_LABEL}</figcaption></figure>')
-    return (f'<div class="figs"><div class="figs-title">{_e(caption)}</div>'
+        all_of_them = (' swap-all" role="button" tabindex="0" title="Click to switch every '
+                       'capture in this row') if swaps else ""
+        figs.insert(0, f'<figure class="{cls} ideal{all_of_them}"><img src="{ref}" '
+                       f'alt="{_e(caption)}: {IDEAL_LABEL}"><figcaption>{IDEAL_LABEL}'
+                       f'</figcaption></figure>')
+    hint = ""
+    if swaps:
+        matched = ("its position" if suffix in _DIFFERENCE_AS_DELIVERED
+                   else "its position, black and white levels and color gain")
+        hint = ('<div class="figs-hint">Click a capture to see its difference from the ideal '
+                "chart, black where the two agree; click again to return"
+                + ("; click the ideal to switch the whole row" if ref else "")
+                + f". The capture is matched to the chart in {matched} first.</div>")
+    return (f'<div class="figs"><div class="figs-title">{_e(caption)}</div>{hint}'
             f'<div class="figs-row">{"".join(figs)}</div></div>')
 
 
@@ -308,13 +344,33 @@ def _chart(cid: str, title: str, x_title: str, y_title: str, datasets: List[Dict
     index (null where a capture has no value)."""
     if not any(any(p.get("y") is not None for p in d["data"]) for d in datasets):
         return ""
-    _CHARTS.append({"id": cid, "xTitle": x_title, "yTitle": y_title, "xUnit": x_unit,
-                    "yUnit": y_unit, "yDigits": y_digits, "datasets": datasets,
-                    "refLines": [{"y": y, "label": text} for y, text in ref_lines or []],
-                    "yMin": y_min, "yMax": y_max, "markers": markers})
-    return (f'<figure class="chart {cls}"><figcaption>{_e(title)}</figcaption>'
-            f'<div class="canvas-wrap"><canvas id="{cid}" role="img" '
-            f'aria-label="{_e(title)}"></canvas></div></figure>')
+    # With more captures than colors there is one chart for each group
+    # (composite, S-Video), all on the same vertical scale.
+    groups: List[Optional[str]] = []
+    for d in datasets:
+        if d.get("group") not in groups:
+            groups.append(d.get("group"))
+    panels = [(cid, title, datasets)]
+    low = high = None
+    if len(groups) > 1:
+        panels = [(f"{cid}-{k + 1}", f"{title}: {group} input",
+                   [d for d in datasets if d.get("group") == group])
+                  for k, group in enumerate(groups)]
+        panels = [p for p in panels
+                  if any(pt.get("y") is not None for d in p[2] for pt in d["data"])]
+        ys = [pt["y"] for d in datasets for pt in d["data"] if pt.get("y") is not None]
+        low, high = min(ys), max(ys)
+    out = []
+    for pid, ptitle, pdata in panels:
+        _CHARTS.append({"id": pid, "xTitle": x_title, "yTitle": y_title, "xUnit": x_unit,
+                        "yUnit": y_unit, "yDigits": y_digits, "datasets": pdata,
+                        "refLines": [{"y": y, "label": text} for y, text in ref_lines or []],
+                        "yMin": y_min, "yMax": y_max, "yLow": low, "yHigh": high,
+                        "markers": markers})
+        out.append(f'<figure class="chart {cls}"><figcaption>{_e(ptitle)}</figcaption>'
+                   f'<div class="canvas-wrap"><canvas id="{pid}" role="img" '
+                   f'aria-label="{_e(ptitle)}"></canvas></div></figure>')
+    return "".join(out)
 
 
 def _series_key(captures) -> str:
@@ -327,8 +383,8 @@ def _series_key(captures) -> str:
             color, n = seen.get(c["_group"], (_color(c, i), 0))
             seen[c["_group"]] = (color, n + 1)
         items = "".join(item(color, f"{group} ({n})") for group, (color, n) in seen.items())
-        items += ('<span class="series hint">one line per capture: point at a line to '
-                  'see which</span>')
+        items += ('<span class="series hint">one line per capture: point at the lines to '
+                  'see which pass there</span>')
     else:
         items = "".join(item(_color(c, i), _label(c)) for i, c in enumerate(captures))
     return f'<div class="series-key" aria-label="Series">{items}</div>'
@@ -336,17 +392,19 @@ def _series_key(captures) -> str:
 
 def _dataset(c: Dict[str, Any], i: int, points: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"label": _label(c), "color": _color(c, i), "many": bool(c.get("_group")),
-            "data": points}
+            "group": c.get("_group"), "data": points}
 
 
 # =====================================================================
 # at a glance
 # =====================================================================
 
-def _clip_summary(c) -> Tuple[str, Optional[str]]:
+def _clip_summary(c) -> Tuple[str, Optional[str], Optional[int]]:
+    """What is clipped, its grade, and a severity to sort and place by:
+    2 for each end that is clipped, 1 for each that is at risk."""
     clip = _g(c, "levels", "clipping")
     if not clip:
-        return DASH, None
+        return DASH, None, None
     words, levels = [], []
     for end in ("white", "black", "chroma"):
         verdict = _g(clip, end, "verdict")
@@ -355,8 +413,9 @@ def _clip_summary(c) -> Tuple[str, Optional[str]]:
         words.append(f"{end} {'clipped' if verdict == 'clipping' else verdict}")
         levels.append(tp_tolerances.CLIP_GRADE.get(verdict))
     if not words:
-        return "none", "good"
-    return ", ".join(words), "bad" if "bad" in levels else "warn"
+        return "none", "good", 0
+    return (", ".join(words), "bad" if "bad" in levels else "warn",
+            sum(2 if level == "bad" else 1 for level in levels))
 
 
 def _max_vector_error(c) -> Optional[float]:
@@ -405,11 +464,109 @@ def capture_notes(c: Dict[str, Any]) -> List[str]:
     return notes
 
 
+def ordinal_places(badness: List[Optional[float]]) -> List[Optional[int]]:
+    """Each capture's place in one column, best first. Captures that tie
+    share a place and the next one counts everyone ahead of it: after
+    eight tied for first comes ninth. None stays None (not placed)."""
+    placed = [b for b in badness if b is not None]
+    return [None if b is None else 1 + sum(1 for other in placed if other < b)
+            for b in badness]
+
+
+def _as_shown(v: Optional[float], digits: Optional[int] = None) -> Optional[float]:
+    """The value at the precision the table prints it, so that figures
+    which read the same tie. Without `digits`: as _pct prints it."""
+    if v is None or v != v:
+        return None
+    if digits is None:
+        digits = 0 if abs(v) >= 10 else 1
+    return round(v, digits) + 0.0           # + 0.0: no negative zero
+
+
+def _glance_cells(c: Dict[str, Any]) -> List[Tuple[str, Optional[float], Optional[float]]]:
+    """One capture's at-a-glance figures, a (cell, sort value, badness)
+    for each column. The sort value is the figure as printed, signed;
+    badness is how far it is from the best possible, smaller is better,
+    and None where the capture has nothing to place."""
+    res = c.get("resolution") or {}
+    luma = _g(c, "levels", "luma", default={})
+    chroma = _g(c, "levels", "chroma", default={})
+    yc = c.get("yc_separation") or {}
+    xc = yc.get("cross_color") or {}
+    cr = c.get("chroma_resolution") or {}
+
+    def crossing(block, band):
+        if not block or block.get("mhz") is None:
+            return _td(DASH), None, None
+        beyond = block.get("limit") == "beyond_range"
+        mhz = _as_shown(block["mhz"], 2)
+        # beyond the pattern's range sorts above, and is better than, any measured point
+        return (_crossing_cell(block, band), mhz + (1e-3 if beyond else 0.0),
+                float("-inf") if beyond else -mhz)
+
+    def near(v, fmt, unit, band, digits, target=0.0):
+        """A figure that is best at `target`."""
+        shown = _as_shown(v, digits)
+        return (_td(_num(v, fmt, unit), band, v), shown,
+                None if shown is None else abs(shown - target))
+
+    def low(v, band):
+        """A percentage that is best at zero."""
+        shown = _as_shown(v)
+        return _td(_pct(v), band, v), shown, shown
+
+    clip_text, clip_level, clip_severity = _clip_summary(c)
+    r42 = _g(res, "response_at", "4.2", "response_db")
+    still = _static_cross_color(c)
+    diag = _g(yc, "luma_loss", "worst_diagonal_db")
+    delay = _g(cr, "delay", "worst_ns")
+    v300 = _g(c, "vertical_resolution", "response_at", "300")
+    if yc.get("applicable", True):
+        diag_shown = _as_shown(diag)
+        yc_cells = [
+            low(still, "cross_color_pct"), low(xc.get("moving_pct"), "cross_color_pct"),
+            (_td(_num(diag, "{:+.0f}" if diag is not None and abs(diag) >= 10
+                      else "{:+.1f}", " dB"), "luma_loss_db", diag),
+             diag_shown, None if diag_shown is None else abs(diag_shown))]
+    else:
+        yc_cells = [(_td('<span class="muted">n/a</span>', tip=yc.get("reason") or ""),
+                     None, None)] * 3
+    v300_shown = _as_shown(v300)
+    return [
+        crossing(res.get("minus_6db"), "luma_minus6db_mhz"),
+        near(r42, "{:+.1f}", " dB", "luma_response_4p2_db", 1),
+        near(luma.get("gain_pct"), "{:+.1f}", "%", "luma_gain_pct", 1),
+        near(luma.get("black_ire"), "{:+.1f}", " IRE", "black_level_ire", 1),
+        (_td(_e(clip_text), level=clip_level, cls="txt"), clip_severity, clip_severity),
+        *yc_cells,
+        near(chroma.get("gain_pct"), "{:+.1f}", "%", "chroma_gain_pct", 1),
+        near(chroma.get("hue_deg"), "{:+.1f}", "\u00b0", "hue_deg", 1),
+        low(_max_vector_error(c), "color_vector_error_pct"),
+        crossing(cr.get("minus_3db"), "chroma_minus3db_mhz"),
+        near(delay, "{:+.0f}", " ns", "yc_delay_ns", 0),
+        low(_g(c, "pulse_response", "summary", "ringing_pct"), "ringing_2t_pct"),
+        (_td(_pct(v300), "vertical_response_300_pct", v300), v300_shown,
+         None if v300_shown is None else abs(100.0 - v300_shown)),
+    ]
+
+
+def _sort_attr(cell: str, value) -> str:
+    """The cell with the value its column is sorted by."""
+    if value is None:
+        return cell
+    text = f"{value:.6g}" if isinstance(value, float) else str(value)
+    return cell.replace(">", f' data-v="{_e(text)}">', 1)
+
+
+RANK_TIP = ("The average of this capture's place in each column to the right: 1 for the "
+            "best figure in a column, captures that tie share a place, and the next one "
+            "counts everyone ahead of it (after eight tied for first comes ninth). "
+            "Lower is better.")
+
+
 def render_glance(captures: List[Dict[str, Any]]) -> str:
     groups = [("Luma resolution", 2), ("Luma levels", 3), ("Y/C separation", 3),
               ("Color", 3), ("Chroma", 2), ("Transient", 1), ("Vertical", 1)]
-    top = "<tr><th rowspan='2'>Capture</th>" + "".join(
-        f'<th colspan="{n}" class="grp">{_e(g)}</th>' for g, n in groups) + "</tr>"
     T = tp_tolerances.describe
     cols = [
         ("\u22126 dB point", "Frequency at which luma detail has fallen to half amplitude, "
@@ -437,53 +594,47 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         ("300 TVL", "Amplitude of the 300 TVL vertical burst. "
          + T("vertical_response_300_pct")),
     ]
-    head = top + "<tr>" + "".join(_th(_e(label), tip) for label, tip in cols) + "</tr>"
-    rows = []
+    first = 3                                   # columns before the measurements
+    last = first + len(cols)                    # the capture name
+    sort = lambda kind, col: {"data-sort": kind, "data-col": col}
+    head = (
+        "<tr>" + _th("Device", "The processor, from the capture's file name.",
+                     rowspan=2, **sort("text", 0))
+        + _th("Input", "How the signal reached the processor, from the file name.",
+              rowspan=2, **sort("text", 1))
+        + _th("Rank", RANK_TIP, rowspan=2, **sort("num", 2))
+        + "".join(f'<th colspan="{n}" class="grp">{_e(g)}</th>' for g, n in groups)
+        + _th("Capture", "The name this capture goes by in every section below.",
+              rowspan=2, **sort("text", last))
+        + "</tr><tr>"
+        + "".join(_th(_e(label), tip, **sort("num", first + k))
+                  for k, (label, tip) in enumerate(cols)) + "</tr>")
+
+    groups_of = [g for g, n in groups for _ in range(n)]
+    table = [_glance_cells(c) for c in captures]
+    places = [ordinal_places([row[k][2] for row in table]) for k in range(len(cols))]
+    bodies = []
     for i, c in enumerate(captures):
-        res = c.get("resolution") or {}
-        luma = _g(c, "levels", "luma", default={})
-        chroma = _g(c, "levels", "chroma", default={})
-        yc = c.get("yc_separation") or {}
-        graded_yc = bool(yc.get("applicable", True))
-        xc = yc.get("cross_color") or {}
-        cr = c.get("chroma_resolution") or {}
-        clip_text, clip_level = _clip_summary(c)
-        r42 = _g(res, "response_at", "4.2", "response_db")
-        still = _static_cross_color(c)
-        diag = _g(yc, "luma_loss", "worst_diagonal_db")
-        verr = _max_vector_error(c)
-        delay = _g(cr, "delay", "worst_ns")
-        ring = _g(c, "pulse_response", "summary", "ringing_pct")
-        v300 = _g(c, "vertical_resolution", "response_at", "300")
-        if graded_yc:
-            yc_cells = [
-                _td(_pct(still), "cross_color_pct", still),
-                _td(_pct(xc.get("moving_pct")), "cross_color_pct", xc.get("moving_pct")),
-                _td(_num(diag, "{:+.0f}" if diag is not None and abs(diag) >= 10
-                         else "{:+.1f}", " dB"), "luma_loss_db", diag)]
-        else:
-            yc_cells = [_td('<span class="muted">n/a</span>',
-                            tip=yc.get("reason") or "")] * 3
+        mine = [(cols[k][0], places[k][i]) for k in range(len(cols))
+                if places[k][i] is not None]
+        rank = sum(place for _, place in mine) / len(mine) if mine else None
+        rank_tip = "Places: " + "; ".join(
+            f"{groups_of[k].lower()}, {cols[k][0]}: {places[k][i]}"
+            for k in range(len(cols)) if places[k][i] is not None) if mine else ""
+        name = _capture_fields(c)
+        device = name["processor"] if name else _label(c)
+        link = name["link"] if name else None
         cells = [
-            _crossing_cell(res.get("minus_6db"), "luma_minus6db_mhz"),
-            _td(_num(r42, "{:+.1f}", " dB"), "luma_response_4p2_db", r42),
-            _td(_num(luma.get("gain_pct"), "{:+.1f}", "%"), "luma_gain_pct",
-                luma.get("gain_pct")),
-            _td(_num(luma.get("black_ire"), "{:+.1f}", " IRE"), "black_level_ire",
-                luma.get("black_ire")),
-            _td(_e(clip_text), level=clip_level, cls="txt"),
-            *yc_cells,
-            _td(_num(chroma.get("gain_pct"), "{:+.1f}", "%"), "chroma_gain_pct",
-                chroma.get("gain_pct")),
-            _td(_num(chroma.get("hue_deg"), "{:+.1f}", "\u00b0"), "hue_deg",
-                chroma.get("hue_deg")),
-            _td(_pct(verr), "color_vector_error_pct", verr),
-            _crossing_cell(cr.get("minus_3db"), "chroma_minus3db_mhz"),
-            _td(_num(delay, "{:+.0f}", " ns"), "yc_delay_ns", delay),
-            _td(_pct(ring), "ringing_2t_pct", ring),
-            _td(_pct(v300), "vertical_response_300_pct", v300),
+            f'<th class="dev" scope="row" data-v="{_e(device.lower())}"><span class="key" '
+            f'style="background:{_color(c, i)}"></span>'
+            f'{_e(device).replace("_", "_<wbr>")}</th>',
+            _sort_attr(_td(_e(link or DASH), cls="txt"), link.lower() if link else None),
+            _sort_attr(_td(_num(rank, "{:.1f}"), cls="num rank", tip=rank_tip),
+                       None if rank is None else round(rank, 4)),
+            *[_sort_attr(cell, value) for cell, value, _ in table[i]],
+            f'<th class="cap" scope="row" data-v="{_e(_label(c).lower())}">'
+            f'{_e(_label(c)).replace("_", "_<wbr>")}</th>',
         ]
-        rows.append(f"<tr>{_name_td(c, i)}{''.join(cells)}</tr>")
         notes = capture_notes(c)
         guess = _g(c, "decoder_class", "label")
         kind = _g(c, "decoder_class", "decoder_class")
@@ -493,10 +644,10 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
                             if guess and kind not in ("component", "not_applicable") else ""))
         elif guess and kind != "not_applicable":
             notes.append(f"decoder guess: {guess}")
-        if notes:
-            rows.append('<tr class="notes"><td colspan="16"><span class="notes-label">'
-                        'Notes</span> ' + " \u00b7 ".join(_e(n) for n in notes)
-                        + "</td></tr>")
+        notes_row = (f'<tr class="notes"><td colspan="{last + 1}"><span class="notes-label">'
+                     'Notes</span> ' + " \u00b7 ".join(_e(n) for n in notes)
+                     + "</td></tr>") if notes else ""
+        bodies.append(f"<tbody><tr>{''.join(cells)}</tr>{notes_row}</tbody>")
     legend = (
         '<p class="legend">'
         + " ".join(f'<span class="mk mk-{k}">{MARK[k]}</span> {MARK_WORD[k]}'
@@ -504,13 +655,23 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         + " The bands are listed in the appendix; hover a column heading for its"
           " meaning. Cells without a mark are facts, not grades. Everything from"
           " Y/C separation onward is measured relative to the capture's own levels,"
-          " so a level error is counted once.</p>")
+          " so a level error is counted once.</p>"
+        '<p class="legend"><b>Sorting.</b> Click a column heading to sort the table by it, '
+        "highest figure first; click it again for lowest first. A capture's notes move "
+        "with it.</p>"
+        f'<p class="legend"><b>Rank.</b> {_e(RANK_TIP)} A figure is placed by how close '
+        "it is to the best possible as printed: nearest zero for an error, highest for a "
+        "resolution point, fewest ends clipped. A capture is not placed in a column it "
+        "has no figure for. Every column weighs the same, so Rank does not say which "
+        "differences matter for your material or which can be corrected afterward; hover "
+        "a Rank to see the places it averages.</p>")
     return _section(
         "glance", None, "At a glance",
-        "One row per capture, most important measurements first. There is no overall "
-        "score: which differences matter depends on the material and on what can be "
-        "corrected afterward.",
-        _table(head, rows, "data glance") + legend)
+        "One row per capture, most important measurements first. Rank is a plain average "
+        "of how each capture places in every column; which differences matter depends on "
+        "the material and on what can be corrected afterward.",
+        '<div class="scroll"><table class="data glance sortable"><thead>' + head
+        + "</thead>" + "".join(bodies) + "</table></div>" + legend)
 
 
 # =====================================================================
@@ -1513,6 +1674,20 @@ table.data th.cap { text-align: left; font-weight: 600; color: var(--text-strong
   background: var(--surface); min-width: 22ch; overflow-wrap: break-word;
   position: relative; padding-left: 26px; }
 table.data th.cap .key { position: absolute; left: 9px; top: 0.85em; margin: 0; }
+table.data th.dev { text-align: left; font-weight: 600; color: var(--text-strong);
+  background: var(--surface); white-space: nowrap; }
+table.data td.rank { font-weight: 600; color: var(--text-strong); cursor: help; }
+table.sortable thead th[data-col] { cursor: pointer; user-select: none; }
+table.sortable thead th[data-col]:hover { color: var(--text-strong); }
+table.sortable thead th[aria-sort]::after { font-size: 9px; margin-left: 3px;
+  vertical-align: 1px; text-decoration: none; display: inline-block; }
+table.sortable thead th[aria-sort="descending"]::after { content: "▼"; }
+table.sortable thead th[aria-sort="ascending"]::after { content: "▲"; }
+table.glance th, table.glance td { padding-left: 5px; padding-right: 5px; }
+table.glance th.cap { padding-left: 5px; min-width: 13ch; font-weight: 400;
+  font-size: 12.5px; color: var(--text-2); }
+table.glance th.dev { white-space: normal; position: relative; padding-left: 21px; }
+table.glance th.dev .key { position: absolute; left: 5px; top: 0.85em; margin: 0; }
 table.data td.num { text-align: right; white-space: nowrap; }
 table.data td.txt { text-align: left; max-width: 34ch; overflow-wrap: break-word; }
 table.data td.g-good { background: rgba(10,172,35,0.09); }
@@ -1556,6 +1731,10 @@ figure.chart.third .canvas-wrap { height: 250px; }
 .figs-row figure.explain figcaption { white-space: normal; }
 .figs-row figure.tall img { max-height: 520px; width: auto; image-rendering: auto; }
 .figs-row figure.wide img { max-width: 720px; image-rendering: auto; }
+.figs-hint { font-size: 12px; color: var(--muted); margin: -2px 0 8px; max-width: 110ch; }
+.figs-row img.swap, .figs-row figure.swap-all { cursor: pointer; }
+.figs-row figure.diff { border-color: var(--warn); }
+.figs-row figure.diff figcaption::after { content: " · difference"; color: var(--warn); }
 .figs-row figure.ideal { border-style: dashed; }
 .figs-row figure.ideal figcaption { font-style: italic; }
 .figs-row figcaption { font-size: 11.5px; color: var(--text-2); margin-top: 4px;
@@ -1631,15 +1810,30 @@ _CHART_JS = r"""
   function fmt(v, digits) {
     return (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits);
   }
-  // With more captures than colors a line is named by pointing at it:
-  // the nearest one is drawn heavier and the tooltip carries its name.
+  // With more captures than colors a line is named by pointing at it.
+  // Lines that run together cannot be told apart by eye, so the tooltip
+  // names every line that passes within a few pixels of the pointer, and
+  // those are drawn heavier; with none that close, the nearest one.
+  var REACH_PX = 7;
+  Chart.Interaction.modes.under = function (chart, e, options, useFinalPosition) {
+    var modes = Chart.Interaction.modes;
+    var column = modes.index(chart, e, { axis: 'x', intersect: false }, useFinalPosition);
+    var y = Chart.helpers.getRelativePosition(e, chart).y;
+    var near = column.filter(function (item) {
+      return !item.element.skip && Math.abs(item.element.y - y) <= REACH_PX;
+    });
+    if (near.length) return near;
+    return modes.nearest(chart, e, { axis: 'xy', intersect: false }, useFinalPosition);
+  };
   function pointAt(event, active, chart) {
-    var at = active.length ? active[0].datasetIndex : -1;
+    var at = active.map(function (a) { return a.datasetIndex; }).sort().join(',');
     if (chart.$pointed === at) return;
     chart.$pointed = at;
+    var on = {};
+    active.forEach(function (a) { on[a.datasetIndex] = true; });
     chart.data.datasets.forEach(function (d, k) {
-      d.borderWidth = k === at ? 3 : 1.25;
-      d.order = k === at ? 0 : 1;
+      d.borderWidth = on[k] ? 3 : 1.25;
+      d.order = on[k] ? 0 : 1;
     });
     chart.update('none');
   }
@@ -1662,8 +1856,7 @@ _CHART_JS = r"""
       },
       options: {
         parsing: false, responsive: true, maintainAspectRatio: false, animation: false,
-        interaction: many ? { mode: 'nearest', axis: 'xy', intersect: false }
-                          : { mode: 'index', intersect: false },
+        interaction: many ? { mode: 'under' } : { mode: 'index', intersect: false },
         onHover: many ? pointAt : undefined,
         scales: {
           x: { type: 'linear',
@@ -1672,6 +1865,8 @@ _CHART_JS = r"""
           y: { title: { display: true, text: cfg.yTitle, color: ink },
                min: cfg.yMin === null ? undefined : cfg.yMin,
                max: cfg.yMax === null ? undefined : cfg.yMax,
+               suggestedMin: cfg.yLow === null ? undefined : cfg.yLow,
+               suggestedMax: cfg.yHigh === null ? undefined : cfg.yHigh,
                ticks: { color: muted }, grid: { color: grid }, border: { color: grid } }
         },
         plugins: {
@@ -1679,6 +1874,7 @@ _CHART_JS = r"""
           refLines: cfg.refLines,
           tooltip: {
             filter: function (item) { return item.raw && item.raw.y !== null; },
+            itemSort: function (a, b) { return b.raw.y - a.raw.y; },
             callbacks: {
               title: function (items) {
                 if (!items.length) return '';
@@ -1721,6 +1917,82 @@ _HEAD_JS = r"""
   }
   fit();
   window.addEventListener('resize', fit);
+})();
+"""
+
+# Click a heading of a sortable table to order its captures by that
+# column. Each capture is a <tbody>, so its notes row travels with it.
+# Numbers go highest first, then lowest first; text A to Z, then Z to A.
+# A capture with nothing in the column stays at the bottom either way.
+_SORT_JS = r"""
+(function () {
+  document.querySelectorAll('table.sortable').forEach(function (table) {
+    var heads = Array.prototype.slice.call(table.querySelectorAll('thead th[data-col]'));
+    heads.forEach(function (th) {
+      th.tabIndex = 0;
+      function sort() {
+        var col = +th.getAttribute('data-col');
+        var text = th.getAttribute('data-sort') === 'text';
+        var first = text ? 'ascending' : 'descending';
+        var dir = th.getAttribute('aria-sort') === first
+          ? (text ? 'descending' : 'ascending') : first;
+        heads.forEach(function (h) { h.removeAttribute('aria-sort'); });
+        th.setAttribute('aria-sort', dir);
+        var sign = dir === 'ascending' ? 1 : -1;
+        var keyed = Array.prototype.map.call(table.tBodies, function (body, i) {
+          var cell = body.rows[0].cells[col];
+          var v = cell ? cell.getAttribute('data-v') : null;
+          if (v !== null && !text) { v = parseFloat(v); if (isNaN(v)) v = null; }
+          return { body: body, i: i, v: v };
+        });
+        keyed.sort(function (a, b) {
+          if (a.v === null || b.v === null) {
+            return ((a.v === null) - (b.v === null)) || (a.i - b.i);
+          }
+          if (a.v < b.v) return -sign;
+          if (a.v > b.v) return sign;
+          return a.i - b.i;
+        });
+        keyed.forEach(function (k) { table.appendChild(k.body); });
+      }
+      th.addEventListener('click', sort);
+      th.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sort(); }
+      });
+    });
+  });
+})();
+"""
+
+# Click a capture's crop to swap it for its difference from the ideal
+# chart and back; click the ideal to switch every capture in its row.
+_SWAP_JS = r"""
+(function () {
+  function flip(img) {
+    var other = img.getAttribute('data-other');
+    img.setAttribute('data-other', img.getAttribute('src'));
+    img.setAttribute('src', other);
+    var on = img.parentNode.classList.toggle('diff');
+    img.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  function act(target) {
+    if (!target || !target.closest) return false;
+    var img = target.closest('img.swap');
+    if (img) { flip(img); return true; }
+    var ideal = target.closest('figure.swap-all');
+    if (!ideal) return false;
+    var row = ideal.parentNode;
+    var on = !row.classList.contains('all-diff');
+    row.classList.toggle('all-diff', on);
+    Array.prototype.forEach.call(row.querySelectorAll('img.swap'), function (each) {
+      if (each.parentNode.classList.contains('diff') !== on) flip(each);
+    });
+    return true;
+  }
+  document.addEventListener('click', function (e) { act(e.target); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Enter' || e.key === ' ') && act(e.target)) e.preventDefault();
+  });
 })();
 """
 
@@ -1856,6 +2128,8 @@ reported as fact and does not count against a capture.</p>
 <script>{_CHART_JS.replace("__CHARTS__", charts_json)}</script>
 <script>{_ZOOM_JS}</script>
 <script>{_HEAD_JS}</script>
+<script>{_SORT_JS}</script>
+<script>{_SWAP_JS}</script>
 </body></html>
 """
 

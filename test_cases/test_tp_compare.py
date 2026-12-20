@@ -58,7 +58,8 @@ def _name(label):
 def _row(section_html, label):
     """The table row whose header cell carries `label`."""
     for row in re.findall(r"<tr>.*?</tr>", section_html, re.S):
-        if f"</span>{_name(label)}</th>" in row:
+        if re.search(r'<th[^>]*scope="row"[^>]*>(?:<span[^>]*></span>)?'
+                     + re.escape(_name(label)) + "</th>", row):
             return row
     raise AssertionError(f"no row for {label}")
 
@@ -121,15 +122,15 @@ def test_report_tool_measures_again_when_the_file_is_old():
 
 # --- page structure --------------------------------------------------
 
-def test_sections_come_in_order_of_importance_with_no_score():
+def test_sections_come_in_order_of_importance():
     html = tp_compare.render_page([_cap("alpha"), _cap("beta")])
     ids = re.findall(r'<section id="([a-z]+)">', html)
     assert ids == ["glance", "resolution", "levels", "yc", "color", "chroma",
                    "transient", "vertical", "position", "decoder", "appendix",
                    "measures"], ids
-    for word in ("Overall", "overall score</th>", "/100", "Score"):
+    # the only combined figure is Rank, an average of places; no points out of 100
+    for word in ("Overall", "/100", "Score"):
         assert word not in html, word
-    assert "There is no overall score" in html
     for n, title in enumerate(("Luma resolution", "Luma levels and clipping",
                                "Y/C separation", "Color accuracy",
                                "Chroma resolution and Y/C timing", "Transient response",
@@ -149,7 +150,7 @@ def test_row_labels_are_the_same_everywhere():
                 "transient", "vertical", "position", "decoder"):
         sec = _section(html, sid)
         for label in ("alpha_sdi", "beta_sdi", "dvd_rip"):
-            assert f"</span>{_name(label)}</th>" in sec, (sid, label)
+            assert f">{_name(label)}</th>" in sec, (sid, label)
         assert "tpg_composite_alpha_sdi<" not in sec, sid
     # the full file name is in the appendix
     assert _name("tpg_composite_alpha_sdi.mov") in _section(html, "appendix")
@@ -193,27 +194,152 @@ def test_an_svideo_capture_is_not_given_a_decoder_guess():
     assert glance.count("S-Video input") == 2
 
 
+def _glance_rows(html):
+    """{capture label: [the data-v of each cell, None where it has none]}, in table order."""
+    glance = _section(html, "glance")
+    rows = {}
+    for body in re.findall(r"<tbody>(.*?)</tbody>", glance, re.S):
+        first = re.search(r"<tr>(.*?)</tr>", body, re.S).group(1)
+        cells = re.findall(r"<t[hd]\b([^>]*)>(.*?)</t[hd]>", first, re.S)
+        values = [(re.search(r'data-v="([^"]*)"', attrs) or [None, None])[1]
+                  for attrs, _ in cells]
+        label = re.sub(r"<[^>]+>", "", cells[-1][1])
+        rows[label] = values
+    return rows
+
+
+def test_the_page_carries_no_stray_control_characters():
+    """A backslash escape in the stylesheet once came out as a control
+    character and drew a box where the sort arrow should be."""
+    html = tp_compare.render_page([_cap("a"), _cap("b")])
+    stray = sorted({ch for ch in html if ord(ch) < 32 and ch not in "\n\t\r"})
+    assert not stray, [hex(ord(ch)) for ch in stray]
+    assert 'content: "\u25bc"' in html and 'content: "\u25b2"' in html
+
+
+def test_ordinal_places_share_ties_and_skip_past_them():
+    P = tp_compare.ordinal_places
+    assert P([0.0, 0.0, 0.0, 1.5, 0.2]) == [1, 1, 1, 5, 4]
+    assert P([3.0, None, 1.0]) == [2, None, 1]
+    assert P([]) == [] and P([None]) == [None]
+    # eight tied for first: the next is ninth
+    assert P([float("-inf")] * 8 + [-5.3, -5.3, -3.1]) == [1] * 8 + [9, 9, 11]
+
+
+def test_glance_has_device_input_rank_first_and_the_capture_name_last():
+    a = _cap("tpgSw2_composite_alpha_modeA_sdi")
+    b = _cap("tpgSw2_svideo_alpha_modeA_sdi")
+    c = _cap("sw2_dvdrip_sample")
+    html = tp_compare.render_page([a, b, c])
+    glance = _section(html, "glance")
+    heads = re.findall(r"<th\b[^>]*rowspan=\"2\"[^>]*>([^<]*)</th>", glance)
+    assert heads == ["Device", "Input", "Rank", "Capture"], heads
+    first = re.search(r"<tbody><tr>(.*?)</tr>", glance, re.S).group(1)
+    cells = re.findall(r"<(t[hd])\b[^>]*>(.*?)</t[hd]>", first, re.S)
+    assert len(cells) == 19
+    assert cells[0][0] == "th" and cells[0][1].endswith("</span>alpha")       # device
+    assert cells[1][1] == "composite"
+    assert cells[-1] == ("th", _name("composite_alpha_modeA_sdi"))
+    second = re.findall(r"<tbody><tr>(.*?)</tr>", glance, re.S)[1]
+    assert ">S-Video</td>" in second
+    # a name that says nothing of device or input: the name stands for the device
+    third = re.findall(r"<tbody><tr>(.*?)</tr>", glance, re.S)[2]
+    assert "</span>sw2_<wbr>dvdrip_<wbr>sample</th>" in third
+    assert f'<td class="txt">{tp_compare.DASH}</td>' in third
+    # every heading that can be sorted says which cell it sorts by
+    cols = [int(n) for n in re.findall(r'data-col="(\d+)"', glance)]
+    assert sorted(cols) == list(range(19))
+    assert glance.count('data-sort="text"') == 3 and glance.count('data-sort="num"') == 16
+    # each capture is its own <tbody>, so its notes row sorts with it
+    assert glance.count("<tbody>") == 3
+    assert "table.sortable" in html and "aria-sort" in html
+
+
+def test_rank_is_the_average_place_over_the_columns():
+    best, mid, worst = _cap("best"), _cap("mid"), _cap("worst")
+    mid["levels"]["luma"]["gain_pct"] = -2.0
+    worst["levels"]["luma"]["gain_pct"] = 9.0            # the sign does not matter
+    worst["levels"]["chroma"]["hue_deg"] = -4.0
+    html = tp_compare.render_page([worst, best, mid])
+    rows = _glance_rows(html)
+    assert list(rows) == ["worst", "best", "mid"]          # file order until a heading is clicked
+    rank = {k: float(v[2]) for k, v in rows.items()}
+    n = sum(v is not None for v in rows["best"][3:18])     # columns the fixture has figures for
+    assert n >= 12
+    # best is first in all; mid is second in gain; worst third in gain and in hue
+    assert rank["best"] == 1.0
+    assert abs(rank["mid"] - (n - 1 + 2) / n) < 1e-3, rank
+    assert abs(rank["worst"] - (n - 2 + 3 + 3) / n) < 1e-3, rank
+    glance = _section(html, "glance")
+    assert '<td class="num rank" title="Places: luma resolution, \u22126 dB point: 1;' in glance
+    assert "luma levels, gain: 3" in _row(glance, "worst")
+    assert "Lower is better" in glance and "<b>Rank.</b>" in glance
+    # the sort value is the figure as printed, signed
+    assert rows["worst"][5] == "9" and rows["mid"][5] == "-2"
+
+
+def test_rank_ties_what_reads_the_same_and_leaves_out_what_is_missing():
+    a, b, c = _cap("a"), _cap("b"), _cap("c")
+    a["levels"]["luma"]["black_ire"] = 0.04               # prints 0.0, as b's does
+    b["levels"]["luma"]["black_ire"] = -0.02
+    c["levels"]["luma"]["black_ire"] = 0.3
+    c["yc_separation"] = {"applicable": False, "reason": "digital component source"}
+    rows = _glance_rows(tp_compare.render_page([a, b, c]))
+    assert rows["a"][2] == rows["b"][2] == "1"
+    # c: third in black level, not placed in the three Y/C columns
+    n = sum(v is not None for v in rows["c"][3:18])
+    assert n == sum(v is not None for v in rows["a"][3:8] + rows["a"][11:18])
+    assert abs(float(rows["c"][2]) - (n - 1 + 3) / n) < 1e-3
+    assert rows["c"][8] is None and rows["c"][9] is None and rows["c"][10] is None
+    # beyond the range of the pattern sorts above any measured point
+    lo = _cap("lo")
+    lo["resolution"]["minus_6db"] = {"mhz": 5.3, "tvl": 420.0, "limit": None,
+                                     "text": "5.30 MHz (420 TVL)"}
+    rows = _glance_rows(tp_compare.render_page([_cap("hi"), lo]))
+    assert float(rows["hi"][3]) > float(rows["lo"][3])
+    assert float(rows["lo"][2]) > float(rows["hi"][2]) == 1.0
+
+
+def test_clipping_sorts_and_places_by_how_much_is_clipped():
+    clean, hot = _cap("clean"), _cap("hot")
+    hot["levels"]["clipping"]["white"]["verdict"] = "clipping"
+    rows = _glance_rows(tp_compare.render_page([hot, clean]))
+    assert rows["clean"][7] == "0" and rows["hot"][7] == "2"
+    assert float(rows["hot"][2]) > float(rows["clean"][2])
+
+
 def test_more_captures_than_colors_are_colored_by_how_the_signal_arrived():
     few = [_cap(f"tpgSw2_composite_p{k}_sdi") for k in range(8)]
     html = tp_compare.render_page(few)
     charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
     assert [d["color"] for d in charts[0]["datasets"]] == tp_compare.SERIES
     assert not any(d["many"] for d in charts[0]["datasets"])
-    assert "point at a line" not in html
+    assert "point at the lines" not in html
+    assert [c["id"] for c in charts][0] == "chart-resolution"          # one chart, not split
 
     many = ([_cap(f"tpgSw2_composite_p{k}_sdi") for k in range(6)]
             + [_cap(f"tpgSw2_svideo_p{k}_sdi") for k in range(5)])
     html = tp_compare.render_page(many)
     charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
     a, b = tp_compare.SERIES[:2]
-    for chart in charts:
-        assert [d["color"] for d in chart["datasets"]] == [a] * 6 + [b] * 5, chart["id"]
-        assert all(d["many"] for d in chart["datasets"])
-        assert len({d["label"] for d in chart["datasets"]}) == 11      # still one line each
+    # one chart for each input, on one vertical scale
+    ids = [c["id"] for c in charts]
+    assert ids[:2] == ["chart-resolution-1", "chart-resolution-2"], ids
+    assert "chart-resolution" not in ids
+    for first, second in zip(charts[0::2], charts[1::2]):
+        assert first["id"][:-2] == second["id"][:-2]
+        assert [d["color"] for d in first["datasets"]] == [a] * 6, first["id"]
+        assert [d["color"] for d in second["datasets"]] == [b] * 5, second["id"]
+        assert all(d["many"] for d in first["datasets"] + second["datasets"])
+        assert (first["yLow"], first["yHigh"]) == (second["yLow"], second["yHigh"])
+        assert first["yLow"] is not None and first["yLow"] <= first["yHigh"]
+    assert "Luma response from the frequency wedge: composite input</figcaption>" in html
+    assert "Luma response from the frequency wedge: S-Video input</figcaption>" in html
+    assert 'id="chart-resolution-1"' in html and 'id="chart-resolution-2"' in html
     res = _section(html, "resolution")
     key = res[res.index('class="series-key"'):res.index("</div>", res.index('class="series-key"'))]
     assert key.count('class="stroke"') == 2
-    assert "composite (6)" in key and "S-Video (5)" in key and "point at a line" in key
+    assert "composite (6)" in key and "S-Video (5)" in key and "point at the lines" in key
     # the swatch beside a name is the color its line wears
     assert f'style="background:{a}"></span>{_name("composite_p0_sdi")}</th>' in res
     assert f'style="background:{b}"></span>{_name("svideo_p4_sdi")}</th>' in res
@@ -592,9 +718,11 @@ def test_sidecar_images_are_embedded_when_present():
         # the last appendix draws its own pictures: leave it out of the count
         measured = lambda page: page[:page.index('<section id="measures">')]
         html = measured(tp_compare.render_page([tp_compare.load_capture(path)]))
-        # three sidecars, and the ideal chart's crop beside the burst
-        assert html.count("data:image/png;base64,") == 4
-        assert html.count('class="burst ideal"') == 1
+        # three sidecars, and the ideal chart's crop beside the wedge and beside the burst
+        assert html.count("data:image/png;base64,") == 5
+        assert html.count('class="burst ideal"') == 1 and html.count('class="tall ideal"') == 1
+        # no difference images were written: nothing to click
+        assert 'class="swap"' not in html and "Click a capture" not in html
         assert "Frequency wedge as captured" in html
         assert "300 TVL diagonal burst as captured" in html
         assert "400 TVL diagonal burst as captured" not in html
@@ -602,6 +730,41 @@ def test_sidecar_images_are_embedded_when_present():
         plain = measured(tp_compare.render_page([_cap("pic")]))
         assert "data:image/png" not in plain
         assert "Where each measurement was taken" not in plain
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_a_crop_swaps_with_its_difference_from_the_ideal_on_a_click():
+    import cv2
+    import numpy as np
+    tmp = tempfile.mkdtemp(prefix="tp_compare_test_")
+    try:
+        path = os.path.join(tmp, "pic_stage2.json")
+        with open(path, "w") as f:
+            json.dump(_cap("pic"), f)
+        stem = os.path.splitext(path)[0]
+        for k, suffix in enumerate(("_wedge.png", "_wedge_diff.png", "_overview_levels.png",
+                                    "_overview_levels_diff.png", "_overview_pulses.png")):
+            cv2.imwrite(stem + suffix, np.full((8, 8, 3), 10 * k, dtype=np.uint8))
+        url = lambda suffix: tp_compare._sidecar({"_source_json_path": path}, suffix)
+        html = tp_compare.render_page([tp_compare.load_capture(path)])
+        res, lev, tr = (_section(html, sid) for sid in ("resolution", "levels", "transient"))
+        # the capture's picture carries its difference image and can be clicked
+        assert (f'<img src="{url("_wedge.png")}" class="swap" '
+                f'data-other="{url("_wedge_diff.png")}" role="button" tabindex="0"') in res
+        assert f'data-other="{url("_overview_levels_diff.png")}"' in lev
+        # the ideal switches the row; it is not itself swapped
+        assert re.search(r'<figure class="tall ideal swap-all" role="button"[^>]*><img src="[^"]+" alt',
+                         res)
+        # the reader is told what a click does and what was matched first
+        assert "Click a capture to see its difference from the ideal chart, black where " \
+               "the two agree" in res
+        assert "matched to the chart in its position, black and white levels and color " \
+               "gain first" in res
+        assert "matched to the chart in its position first" in lev      # levels: as delivered
+        # a crop with no difference image is a plain picture
+        assert 'class="swap"' not in tr and "Click a capture" not in tr
+        assert "img.swap" in html and "swap-all" in html                # the script is there
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -689,10 +852,16 @@ TESTS = [
     test_schema_version_matches_tp_measure,
     test_old_measurement_files_are_rejected_with_instructions,
     test_report_tool_measures_again_when_the_file_is_old,
-    test_sections_come_in_order_of_importance_with_no_score,
+    test_sections_come_in_order_of_importance,
     test_row_labels_are_the_same_everywhere,
     test_capture_labels,
     test_capture_names_are_read_into_their_fields,
+    test_the_page_carries_no_stray_control_characters,
+    test_ordinal_places_share_ties_and_skip_past_them,
+    test_glance_has_device_input_rank_first_and_the_capture_name_last,
+    test_rank_is_the_average_place_over_the_columns,
+    test_rank_ties_what_reads_the_same_and_leaves_out_what_is_missing,
+    test_clipping_sorts_and_places_by_how_much_is_clipped,
     test_more_captures_than_colors_are_colored_by_how_the_signal_arrived,
     test_an_svideo_capture_is_not_given_a_decoder_guess,
     test_names_are_escaped_in_html_and_in_the_chart_script,
@@ -714,6 +883,7 @@ TESTS = [
     test_charts_carry_one_dataset_per_capture_in_fixed_colors,
     test_a_capture_with_nothing_measured_still_renders,
     test_sidecar_images_are_embedded_when_present,
+    test_a_crop_swaps_with_its_difference_from_the_ideal_on_a_click,
     test_every_measured_section_shows_its_crops_with_the_ideal_first,
     test_level_references_are_shown_as_swatches,
     test_number_formatting,

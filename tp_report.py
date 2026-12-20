@@ -40,8 +40,9 @@ def _enumerate_captures(directory: str, patterns: List[str]) -> List[str]:
 def sidecar_suffixes() -> List[str]:
     """Filename suffixes (after the JSON stem) of the sidecar PNGs."""
     import tp_overview_crops
-    return (["_overlay.png", "_fiducials.png", "_wedge.png"]
-            + list(tp_overview_crops.output_suffixes().values()))
+    crops = list(tp_overview_crops.output_suffixes().values())
+    return (["_overlay.png", "_fiducials.png", "_wedge.png", "_wedge_diff.png"]
+            + crops + [tp_overview_crops.difference_suffix(s) for s in crops])
 
 
 def write_sidecars(capture_path: str, json_path: str,
@@ -70,14 +71,18 @@ def write_sidecars(capture_path: str, json_path: str,
         print(f"  WARNING: fiducial-crops PNG failed: {e}", file=sys.stderr)
     try:
         import tp_wedge_crops
-        save("_wedge.png", tp_wedge_crops.build(capture_path, json_path, frame_index))
+        wedge, diff = tp_wedge_crops.build_with_difference(capture_path, json_path, frame_index)
+        save(tp_wedge_crops.WEDGE_SUFFIX, wedge)
+        save(tp_wedge_crops.WEDGE_DIFFERENCE_SUFFIX, diff)
     except Exception as e:
         print(f"  WARNING: wedge-crops PNG failed: {e}", file=sys.stderr)
     try:
         import tp_overview_crops
-        crops = tp_overview_crops.build(capture_path, json_path, frame_index)
+        crops, diffs = tp_overview_crops.build_with_differences(
+            capture_path, json_path, frame_index)
         for rid, suffix in tp_overview_crops.output_suffixes().items():
             save(suffix, crops[rid])
+            save(tp_overview_crops.difference_suffix(suffix), diffs[rid])
     except Exception as e:
         print(f"  WARNING: overview-crops PNGs failed: {e}", file=sys.stderr)
     return written

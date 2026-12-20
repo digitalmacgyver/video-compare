@@ -162,9 +162,9 @@ python tp_measure.py capture.avi --output capture.json
 python tp_compare.py capture1.json capture2.json --output report.html
 ```
 
-Capture file names may say how each capture was made, as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output was captured. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), colors the charts by composite / S-Video and names a line when it is pointed at.
+Capture file names may say how each capture was made, as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output was captured. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), draws one chart for composite and one for S-Video, where pointing at the lines names every capture that passes under the pointer.
 
-The report has no overall score. It opens with an at-a-glance table, one row per capture, each figure marked good / warning / outside against a tolerance band, and then goes through the measurements in order of importance:
+The report opens with an at-a-glance table, one row per capture: device, input, Rank, then each figure marked good / warning / outside against a tolerance band. Click a column heading to sort by it. **Rank** is the average of the capture's place in each column (1 for the best figure; captures that tie share a place, and the next one counts everyone ahead of it), lower is better. Every column weighs the same, so Rank does not say which differences matter for your material or which can be corrected afterward. The report then goes through the measurements in order of importance:
 
 1. **Luma resolution:** the response curve from the frequency wedge (1.5 to 5.5 MHz), the -3 and -6 dB points in MHz and TV lines, and the radial-wedge limit.
 2. **Luma levels and clipping:** gain, black level and linearity, whether white or black is clipped in the capture, and what a full-range source would lose at this gain.
@@ -175,6 +175,8 @@ The report has no overall score. It opens with an at-a-glance table, one row per
 7. **Vertical resolution:** the 100 / 200 / 300 TVL bursts.
 8. **Picture position and active area:** where the chart sits and how many lines or pixels are missing at each edge. This is reported as fact and never graded: a capture that drops three lines is described as such and measured on the picture that is there.
 9. **Decoder guess:** notch, 2D comb, 3D comb or component, inferred from section 3.
+
+Beside the tables each section shows the chart feature it measured, cut from every capture, after the same crop from the ideal chart. Click a capture's picture to swap it for its difference from the ideal (black where they agree), and click the ideal to switch the whole row. Before differencing, the capture is moved onto the chart to a fraction of a pixel and, except for the levels crop, brought to the chart's black and white levels and color gain, so the picture shows what happened to the detail.
 
 The report ends with an appendix that explains each unit it uses (dB, MHz and TV lines, IRE, RMS, nanoseconds, degrees of hue, ringing as a percentage), each with a row of pictures drawn from the ideal chart: for example the same burst at 0, -3 and -6 dB.
 

@@ -14,13 +14,21 @@ near-ideal reference.
 
 | File | What it is |
 |------|------------|
-| `report.html` | The full comparison report. Self-contained (images embedded, about 16 MB); download it and open it in a browser. Its last appendix explains the units it uses (dB, TV lines, IRE, RMS and so on) with example pictures. Needs network access only for Chart.js; without it the tables still carry every figure. |
+| `report.html` | The full comparison report. Self-contained (images embedded, about 19 MB); download it and open it in a browser. Its last appendix explains the units it uses (dB, TV lines, IRE, RMS and so on) with example pictures. Needs network access only for Chart.js; without it the tables still carry every figure. |
 | `overview.png` | Screenshot of the top of the report. |
 | `*_stage2.json` | The per-capture measurements the report was rendered from. |
 
 The six captures are named after the processor that decoded the signal: `dps`,
 `dvsc`, `es35v`, `iq`, `snellhd` and `snellld`. `sw2_dvdrip_sample` is the DVD
 source.
+
+## Using the report
+
+- Click a column heading of the at-a-glance table to sort by it. **Rank** is the
+  average of a capture's place in each column, lower is better; here the DVD
+  source leads (1.8) and `dvsc` trails (6.1).
+- Click any crop of a chart feature to swap it for its difference from the ideal
+  chart (black where they agree); click the ideal to switch the whole row.
 
 ## What to look at
 

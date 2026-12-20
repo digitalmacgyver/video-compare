@@ -136,8 +136,152 @@ def test_sidecars_are_written_for_a_measured_capture():
             assert crops[key].shape == ideal[key].shape, key
             err = np.abs(crops[key].astype(int) - ideal[key]).mean()
             assert err < 4.0, (key, err)
+        # and their difference images are all but black, each the size of its crop
+        import cv2
+        for key, suffix in oc.output_suffixes().items():
+            diff = cv2.imread(stem + oc.difference_suffix(suffix))
+            assert diff is not None and diff.shape == ideal[key].shape, key
+            assert diff.mean() < 4.0, (key, diff.mean())
+        assert cv2.imread(stem + "_wedge_diff.png").shape == cv2.imread(stem + "_wedge.png").shape
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --- difference from the ideal --------------------------------------
+
+def _measurement(dx=0.0, gain=1.0, black=None, chroma_gain=1.0):
+    return {"_meta": {"registration": {"affine": [[1.0, 0.0, dx], [0.0, 1.0, 0.0]]},
+                      "chart_variant": "standard"},
+            "levels": {"luma": {"gain": gain,
+                                "black_code": tp_chart_black() if black is None else black},
+                       "chroma": {"gain": chroma_gain}}}
+
+
+def tp_chart_black():
+    import tp_chart
+    return float(tp_chart.BLACK_Y10)
+
+
+def _processed(dx=0.0, gain=1.0, setup=0.0, chroma_gain=1.0):
+    """The ideal chart as a processor might deliver it: moved `dx` pixels
+    to the right, with a gain and a black-level error."""
+    import tp_chart
+    Y, U, V = (p.astype(np.float32) for p in tp_synthesize.synthesize())
+    Y = tp_chart.BLACK_Y10 + setup + gain * (Y - tp_chart.BLACK_Y10)
+    U = tp_chart.CHROMA_CENTER + chroma_gain * (U - tp_chart.CHROMA_CENTER)
+    V = tp_chart.CHROMA_CENTER + chroma_gain * (V - tp_chart.CHROMA_CENTER)
+    def move(plane, by):
+        """An exact shift along the line, by the phase of each frequency."""
+        if not by:
+            return plane
+        f = np.fft.rfftfreq(plane.shape[1])
+        return np.fft.irfft(np.fft.rfft(plane, axis=1) * np.exp(-2j * np.pi * f * by),
+                            n=plane.shape[1], axis=1).astype(np.float32)
+    return move(Y, dx), move(U, dx / 2), move(V, dx / 2)
+
+
+def test_the_ideal_chart_differs_from_itself_by_nothing():
+    Y, U, V = tp_synthesize.synthesize()
+    assert oc.difference_frame(Y, U, V, _measurement()).max() == 0
+    diffs = oc.differences(Y, U, V, _measurement())
+    ideal = oc.ideal()
+    assert set(diffs) == set(ideal)
+    for key, image in diffs.items():
+        assert image.shape == ideal[key].shape and image.dtype == np.uint8, key
+        # the gaps between the boxes of a strip keep the report's surface color
+        assert set(np.unique(image.reshape(-1, 3), axis=0).sum(axis=1)) <= {0, sum(oc._GAP_BGR)}, key
+    for suffix in oc.output_suffixes().values():
+        assert oc.difference_suffix(suffix) == suffix[:-4] + "_diff.png"
+
+
+def test_a_capture_is_moved_onto_the_chart_without_losing_fine_stripes():
+    """Stripes at the top of the frequency wedge (5.5 MHz, 0.41 cycles a
+    pixel) come back at full height after a fractional shift."""
+    import cv2
+    x = np.arange(720, dtype=np.float64)
+    wave = lambda at: 128 + 60 * np.sin(2 * np.pi * 0.41 * at) + 40 * np.sin(2 * np.pi * 0.07 * at)
+    for scale, shift in ((1.0, 2.4), (1.0, -0.5), (0.9963, 3.66)):
+        M = np.asarray([[scale, 0.0, shift], [0.0, 1.0, 0.0]])
+        capture = np.repeat(wave((x - shift) / scale)[None, :, None], 4, axis=0)
+        capture = np.repeat(capture, 3, axis=2).astype(np.float32)
+        moved, covered = oc._onto_chart(capture, M)
+        inside = slice(40, 680)
+        err = np.abs(moved[:, inside, :] - wave(x)[None, inside, None]).max()
+        assert err < 1.0, (scale, shift, err)                 # of a 60-code stripe
+        assert covered[:, inside].all() and covered.shape == (4, 720)
+    # a short kernel is not good enough for this: OpenCV's Lanczos loses several codes
+    lanczos = cv2.warpAffine(capture, M, (720, 4), flags=cv2.INTER_LANCZOS4 | cv2.WARP_INVERSE_MAP)
+    assert np.abs(lanczos[:, inside, :] - wave(x)[None, inside, None]).max() > 4.0
+
+
+def test_position_is_matched_to_a_fraction_of_a_pixel_before_differencing():
+    """Half a pixel of offset alone would light up every fine stripe."""
+    import tp_wedge_crops
+    Y, U, V = _processed(dx=2.4)
+    x0, y0, x1, y1 = tp_wedge_crops._wedge_box_on_chart()
+    fine = slice(y1 - 40, y1), slice(x0 + 12, x1 - 12)       # 5 MHz and up
+    matched = oc.difference_frame(Y, U, V, _measurement(dx=2.4))[fine]
+    whole_pixels = oc.difference_frame(Y, U, V, _measurement(dx=2.0))[fine]
+    # the drawn chart's stripes end abruptly, which no real signal does; that
+    # is what is left here
+    assert matched.mean() < 6.0, matched.mean()
+    assert whole_pixels.mean() > 8 * matched.mean(), whole_pixels.mean()
+    # the wedge picture and its difference are the same size, scale strip included
+    diff = tp_wedge_crops.difference(Y, U, V, _measurement(dx=2.4))
+    assert diff.shape == tp_wedge_crops.ideal().shape
+    assert diff[:, :(x1 - x0) * 4].mean() < 4.0
+
+
+def test_a_feature_is_nudged_onto_the_chart_before_differencing():
+    """The measured position is a fit to the whole chart; a third of a
+    pixel out at one feature would light up its finest stripes."""
+    import tp_wedge_crops
+    Y, U, V = _processed(dx=2.35)
+    stated = np.asarray([[1.0, 0.0, 2.0], [0.0, 1.0, 0.0]])      # 0.35 px short
+    bgr = oc._capture_bgr(Y, U, V, None, False)
+    ideal = oc._ideal_bgr(720, 486, "standard")
+    x0, y0, x1, y1 = tp_wedge_crops._wedge_box_on_chart()
+    box = (x0, y0, x1 - x0, y1 - y0)
+    nudged, by = oc.box_difference(bgr, ideal, stated, box)
+    left, none = oc.box_difference(bgr, ideal, stated, box, refine=False)
+    assert abs(by - 0.35) <= 0.03 and none == 0.0, by
+    assert nudged.shape == left.shape == (y1 - y0, x1 - x0, 3)
+    assert nudged.mean() < 0.4 * left.mean(), (nudged.mean(), left.mean())
+    # no further than the reach: a feature that is somewhere else stays put
+    far = np.asarray([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])          # 2.35 px out
+    _, by = oc.box_difference(bgr, ideal, far, box)
+    assert abs(by) <= oc.REFINE_REACH_PX
+    # a plain patch says nothing about position and is left where it is
+    flat = next((x, y, 30, 20) for y in range(100, 400, 5) for x in range(60, 640, 5)
+                if ideal[y:y + 20, x - 20:x + 50].std() == 0)      # no edge within reach
+    assert oc.box_difference(bgr, ideal, stated, flat)[1] == 0.0
+    # the wedge picture uses it
+    data = _measurement(dx=2.0)
+    assert tp_wedge_crops.difference(Y, U, V, data)[:, :(x1 - x0) * 4].mean() < 4.0
+    # a box off the canvas gives nothing to show
+    assert oc.box_difference(bgr, ideal, stated, (800, 10, 20, 20))[0].size == 0
+
+
+def test_levels_are_matched_everywhere_but_in_the_levels_crop():
+    Y, U, V = _processed(gain=0.85, setup=60.0, chroma_gain=0.8)
+    data = _measurement(gain=0.85, black=tp_chart_black() + 60.0, chroma_gain=0.8)
+    diffs = oc.differences(Y, U, V, data)
+    for key in set(diffs) - set(oc.AS_DELIVERED):
+        assert diffs[key].mean() < 3.0, (key, diffs[key].mean())
+    assert oc.AS_DELIVERED == ("LEVELS",)
+    assert diffs["LEVELS"].mean() > 10.0, diffs["LEVELS"].mean()
+    # a measurement with no level fit leaves the picture as delivered
+    bare = {"_meta": data["_meta"]}
+    assert oc.differences(Y, U, V, bare)["RADIAL_WEDGE"].mean() > 6.0
+
+
+def test_canvas_the_capture_does_not_cover_is_not_drawn_as_a_difference():
+    Y, U, V = _processed(dx=30.0)
+    frame = oc.difference_frame(Y, U, V, _measurement(dx=30.0))
+    assert frame.shape == (486, 720, 3)
+    # the picture sits 30 px to the right, so the chart's last 30 px are off the capture
+    assert (frame[:, -29:] == np.asarray(oc._GAP_BGR, dtype=np.uint8)).all()
+    assert frame[:, 100:600].mean() < 3.0
 
 
 TESTS = [
@@ -147,6 +291,12 @@ TESTS = [
     test_crops_follow_the_picture,
     test_boxes_off_the_frame_are_cut_short_or_left_out,
     test_sidecars_are_written_for_a_measured_capture,
+    test_the_ideal_chart_differs_from_itself_by_nothing,
+    test_a_capture_is_moved_onto_the_chart_without_losing_fine_stripes,
+    test_position_is_matched_to_a_fraction_of_a_pixel_before_differencing,
+    test_a_feature_is_nudged_onto_the_chart_before_differencing,
+    test_levels_are_matched_everywhere_but_in_the_levels_crop,
+    test_canvas_the_capture_does_not_cover_is_not_drawn_as_a_difference,
 ]
 
 
