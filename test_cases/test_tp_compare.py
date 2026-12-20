@@ -362,7 +362,14 @@ def test_capture_names_are_read_into_their_fields():
     assert rp["source"] == "replay of a captured waveform" and rp["processor"] == "snellhd"
     assert rp["settings"] == ["ctiOn", "anrOn", "syncOn"]
     assert P("other_composite_x_sdi")["source"] == "other"       # unknown source: as written
-    for name in ("sw2_dvdrip_sample", "composite_x_sdi", "tpg_composite_x", "plain"):
+    # the settings of one processor: processor first, no source or output named
+    assert P("snellmhd_composite_pedOn_combOff_accOff_ctiOff_nrOff") == {
+        "source": None, "link": "composite", "processor": "snellmhd",
+        "settings": ["pedOn", "combOff", "accOff", "ctiOff", "nrOff"], "output": None}
+    assert P("snellmhd_svideo") == {"source": None, "link": "S-Video",
+                                    "processor": "snellmhd", "settings": [], "output": None}
+    for name in ("sw2_dvdrip_sample", "composite_x_sdi", "tpgSw2_composite_x",
+                 "a_b_composite_x", "plain"):
         assert P(name) is None, name
     html = tp_compare.render_page([_cap("tpgSw2_svideo_dps_syncmodeTbc_sdi"),
                                    _cap("sw2_dvdrip_sample")])
@@ -371,6 +378,12 @@ def test_capture_names_are_read_into_their_fields():
     for cell in (">test pattern generator</td>", ">S-Video</td>", ">dps</td>",
                  ">syncmodeTbc</td>", ">sdi</td>"):
         assert cell in app, cell
+    html = tp_compare.render_page([_cap("snellmhd_svideo_pedOn_nrOff"),
+                                   _cap("snellmhd_composite_pedOn_nrOn")])
+    assert ">pedOn, nrOff</td>" in _section(html, "appendix")
+    rows = list(_glance_rows(html).values())
+    assert [r[:2] for r in rows] == [["snellmhd", "s-video"], ["snellmhd", "composite"]], rows
+    assert "None" not in _section(html, "appendix")
 
 
 def test_names_are_escaped_in_html_and_in_the_chart_script():

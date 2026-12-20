@@ -23,6 +23,7 @@ import base64
 import html as _h
 import json
 import os
+import re
 from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -98,24 +99,38 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
 
 # How the capture files of a processor comparison are named:
 #   <source>_<link>_<processor>[_<setting>...]_<output>
-# e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi.
+# e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi, or, for the
+# settings of one processor, with no source or output given:
+#   <processor>_<link>[_<setting>...]
+# e.g. snellmhd_composite_pedOn_combOff_nrOff.
 LINKS = {"composite": "composite", "svideo": "S-Video"}
 SOURCES = {"tpgSw2": "test pattern generator",
            "rp_replay_of_sw2": "replay of a captured waveform"}
+_OUTPUT = re.compile(r"(sdi|component)\d*$")
 
 
 def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
-    """The fields of a capture file name that follows the convention
+    """The fields of a capture file name that follows either convention
     above, or None for any other name. `source` and `link` are spelled
-    out where the token is known."""
+    out where the token is known; a field the name does not give is
+    None. A name is read the first way when it ends in a way of
+    capturing the output (sdi, component) or starts with a known source,
+    and the second way when one token alone comes before the link."""
     tokens = stem.split("_")
     at = next((i for i, t in enumerate(tokens) if t in LINKS), None)
-    if at is None or at == 0 or len(tokens) < at + 3:
+    if at is None or at == 0:
         return None
     source = "_".join(tokens[:at])
-    return {"source": SOURCES.get(source, source), "link": LINKS[tokens[at]],
-            "processor": tokens[at + 1], "settings": tokens[at + 2:-1],
-            "output": tokens[-1]}
+    if source in SOURCES or _OUTPUT.match(tokens[-1]):
+        if len(tokens) < at + 3:
+            return None
+        return {"source": SOURCES.get(source, source), "link": LINKS[tokens[at]],
+                "processor": tokens[at + 1], "settings": tokens[at + 2:-1],
+                "output": tokens[-1]}
+    if at != 1:
+        return None
+    return {"source": None, "link": LINKS[tokens[at]], "processor": tokens[0],
+            "settings": tokens[at + 1:], "output": None}
 
 
 def _capture_fields(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1570,8 +1585,8 @@ def _name_fields(capture_path: Optional[str]) -> List[str]:
     f = parse_capture_name(stem)
     if not f:
         return [DASH] * 5
-    return [f["source"], f["link"], f["processor"],
-            ", ".join(f["settings"]) or DASH, f["output"]]
+    return [f["source"] or DASH, f["link"], f["processor"],
+            ", ".join(f["settings"]) or DASH, f["output"] or DASH]
 
 
 def render_sources(captures: List[Dict[str, Any]]) -> str:
