@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for tp_levels (levels, clipping, normalisation) and tp_tolerances."""
+"""Tests for tp_levels (levels, clipping, normalization) and tp_tolerances."""
 
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,23 +14,23 @@ import tp_synthesize
 import tp_tolerances
 
 
-def _analyse(Y, U, V):
+def _analyze(Y, U, V):
     Yc, Uc, Vc, loc, _ = tp_measure.locate_and_place(Y, U, V)
     assert loc["quality_flag"] in ("ok", "degraded"), loc["quality_reason"]
     frames = [(Yc, Uc, Vc)]
     M, ra = loc["affine_matrix"], loc["raster"]
-    colour_patches = [tp_measure.sample_patch(frames, r, M, ra)
+    color_patches = [tp_measure.sample_patch(frames, r, M, ra)
                       for r in tp_chart.TARTAN_REGIONS + tp_chart.TARTAN_REGIONS_RIGHT]
     gray_patches = [tp_measure.sample_patch(frames, r, M, ra)
                     for r in tp_chart.GRAY_REGIONS + tp_chart.GRAY_REGIONS_RIGHT]
-    colors = tp_measure.combine_colors(colour_patches)
+    colors = tp_measure.combine_colors(color_patches)
     grays = tp_measure.combine_gray_levels(gray_patches)
-    return tp_levels.analyse(frames, M, ra, colors, grays, loc["chart_variant"])
+    return tp_levels.analyze(frames, M, ra, colors, grays, loc["chart_variant"])
 
 
 def _levels(**kw):
     Y, U, V, truth = tp_fixtures.simulate_capture(**kw)
-    return _analyse(Y, U, V), truth
+    return _analyze(Y, U, V), truth
 
 
 def _verdicts(lv):
@@ -55,8 +55,8 @@ def test_ideal_chart_has_unity_levels_and_no_alerts():
     assert lv["risk_direction"] == []
     assert all(p["status"] == "ok" for p in lv["points"]), \
         [(p["id"], p["status"]) for p in lv["points"]]
-    assert len(lv["points"]) == 13          # 4 greys + 9 level references
-    assert max(n["vector_error_pct"] for n in lv["colors_normalised"]) < 0.3
+    assert len(lv["points"]) == 13          # 4 grays + 9 level references
+    assert max(n["vector_error_pct"] for n in lv["colors_normalized"]) < 0.3
 
 
 def test_low_gain_is_an_error_but_not_clipping():
@@ -174,12 +174,12 @@ def test_chroma_gain_and_hue_are_recovered():
     du, dv = U.astype(np.float64) - 512, V.astype(np.float64) - 512
     U2 = np.round(512 + du * math.cos(th) - dv * math.sin(th)).astype(U.dtype)
     V2 = np.round(512 + du * math.sin(th) + dv * math.cos(th)).astype(V.dtype)
-    lv = _analyse(Y, U2, V2)
+    lv = _analyze(Y, U2, V2)
     assert abs(lv["chroma"]["hue_deg"] - 6.0) < 0.3, lv["chroma"]["hue_deg"]
     assert abs(lv["chroma"]["gain_pct"]) < 0.5
     assert tp_tolerances.grade("hue_deg", lv["chroma"]["hue_deg"]) == "bad"
-    # with the rotation taken out the colours are right
-    assert max(n["vector_error_pct"] for n in lv["colors_normalised"]) < 0.5
+    # with the rotation taken out the colors are right
+    assert max(n["vector_error_pct"] for n in lv["colors_normalized"]) < 0.5
 
 
 def test_chroma_clipping_like_dvsc():
@@ -203,16 +203,16 @@ def test_modest_chroma_gain_is_not_called_clipping():
 
 
 # ---------------------------------------------------------------------
-# normalisation
+# normalization
 # ---------------------------------------------------------------------
 
-def test_normalisation_removes_the_global_level_error():
+def test_normalization_removes_the_global_level_error():
     lv, _ = _levels(luma_gain=0.90, luma_offset=20, chroma_gain=0.85)
-    for n in lv["colors_normalised"]:
+    for n in lv["colors_normalized"]:
         assert n["vector_error_pct"] < 0.5, n
         assert abs(n["luma_error_pct"]) < 0.5, n
-        assert max(abs(d) for d in n["delta_normalised_yuv10"]) < 4.0, n
-    assert len(lv["colors_normalised"]) == 6
+        assert max(abs(d) for d in n["delta_normalized_yuv10"]) < 4.0, n
+    assert len(lv["colors_normalized"]) == 6
 
 
 def test_levels_do_not_depend_on_picture_position_or_truncation():
@@ -247,10 +247,10 @@ def test_dvd_variant_uses_its_own_staircase():
 
 
 def test_unmeasurable_levels_return_no_fit_not_garbage():
-    assert tp_levels.analyse_luma([]) is None
+    assert tp_levels.analyze_luma([]) is None
     pts = [{"id": "G1", "pct": 20.0, "role": "mid", "ideal_y10": 239.2,
             "measured_y10": 240.0, "status": "ok", "reasons": []}]
-    assert tp_levels.analyse_luma(pts) is None
+    assert tp_levels.analyze_luma(pts) is None
 
 
 # ---------------------------------------------------------------------
@@ -299,7 +299,7 @@ TESTS = [
     test_chroma_gain_and_hue_are_recovered,
     test_chroma_clipping_like_dvsc,
     test_modest_chroma_gain_is_not_called_clipping,
-    test_normalisation_removes_the_global_level_error,
+    test_normalization_removes_the_global_level_error,
     test_levels_do_not_depend_on_picture_position_or_truncation,
     test_noise_does_not_invent_clipping,
     test_dvd_variant_uses_its_own_staircase,

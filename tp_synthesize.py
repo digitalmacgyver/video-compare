@@ -3,7 +3,7 @@
 
 Renders the chart in chart coordinates (see tp_chart): grid, both tartan
 and gray-step sets, bursts, frequency wedge, PLUGE, pulse cells, radial
-wedge, row-9 colour blocks and bursts, boundary triangles, registration
+wedge, row-9 color blocks and bursts, boundary triangles, registration
 cross and the black circle.
 
 Library entry point:
@@ -20,22 +20,22 @@ import numpy as np
 
 import tp_chart
 
-GREY = float(tp_chart.GREY_BACKGROUND_Y10)
+GRAY = float(tp_chart.GRAY_BACKGROUND_Y10)
 BLACK = float(tp_chart.BLACK_Y10)
 WHITE = float(tp_chart.WHITE_Y10)
 MID = (WHITE + BLACK) / 2.0
 AMP = (WHITE - BLACK) / 2.0
 
 
-def _make_grey_planes(width: int, height: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    Y = np.full((height, width), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+def _make_gray_planes(width: int, height: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    Y = np.full((height, width), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     U = np.full((height, width // 2), tp_chart.CHROMA_CENTER, dtype=np.uint16)
     V = np.full((height, width // 2), tp_chart.CHROMA_CENTER, dtype=np.uint16)
     return Y, U, V
 
 
 def _px(lo: float, hi: float, n: int) -> Tuple[int, int]:
-    """Half-open pixel index range [a, b) of the pixel centres lying in
+    """Half-open pixel index range [a, b) of the pixel centers lying in
     the float interval [lo, hi), clipped to 0..n."""
     a = int(np.ceil(lo))
     b = int(np.ceil(hi))
@@ -43,7 +43,7 @@ def _px(lo: float, hi: float, n: int) -> Tuple[int, int]:
 
 
 def _fill_rect(Y, U, V, rect, y10, u10=None, v10=None) -> None:
-    """Fill the pixels whose centres lie inside a float rect
+    """Fill the pixels whose centers lie inside a float rect
     (xl, yt, xr, yb). Chroma samples are co-sited with even luma pixels;
     pass u10=None to leave chroma untouched."""
     xl, yt, xr, yb = rect
@@ -79,7 +79,7 @@ def _fill_box_yuv422(
 
 
 def _line_profile(n: int, center: float) -> np.ndarray:
-    """Darkness (0..1) across a grid line centred at a sub-pixel position:
+    """Darkness (0..1) across a grid line centered at a sub-pixel position:
     a sin^2 dip with the chart's 250 ns (2T) half-amplitude width."""
     fwhm = tp_chart.GRID_LINE_FWHM_PX
     d = np.abs(np.arange(n, dtype=np.float64) - center)
@@ -89,7 +89,7 @@ def _line_profile(n: int, center: float) -> np.ndarray:
 def _draw_grid(Y: np.ndarray) -> None:
     """Overlay the black grid and the picture's blanking edges. Vertical
     lines are sub-pixel sin^2 dips;
-    horizontal lines are centred on 54j - 0.5 and vertically soft (two
+    horizontal lines are centered on 54j - 0.5 and vertically soft (two
     near-black rows flanked by a half-dark and a faint row each side).
     Segments inside merged cells are left out."""
     h, w = Y.shape
@@ -119,7 +119,7 @@ def _draw_grid(Y: np.ndarray) -> None:
     inside = np.minimum(xs - tp_chart.ACTIVE_LEFT_X, tp_chart.ACTIVE_RIGHT_X - xs)
     edge = 0.5 * (1.0 - np.sin(np.pi * np.clip(inside, -hw, hw) / (2.0 * hw)))
     dark = np.maximum(dark, edge[None, :])
-    Y[:] = np.rint(GREY - (GREY - BLACK) * dark).astype(np.uint16)
+    Y[:] = np.rint(GRAY - (GRAY - BLACK) * dark).astype(np.uint16)
 
 
 def _draw_tartan(Y: np.ndarray, U: np.ndarray, V: np.ndarray) -> None:
@@ -148,7 +148,7 @@ def _draw_interlace_box(Y: np.ndarray) -> None:
 
 def _fill_triangle_y(Y: np.ndarray, p1, p2, p3, y10: int = None) -> None:
     """Fill a triangle on the Y plane only (chroma not affected — boundary
-    triangles are black on the chroma-center-grey background)."""
+    triangles are black on the chroma-center-gray background)."""
     import cv2
     if y10 is None:
         y10 = tp_chart.BLACK_Y10
@@ -168,8 +168,8 @@ def _draw_saturated_chroma_blocks(Y: np.ndarray, U: np.ndarray, V: np.ndarray,
 
 
 def _draw_chroma_bursts(Y: np.ndarray, U: np.ndarray, V: np.ndarray) -> None:
-    """Render the row-9 colour bursts: a sinusoid between two 75% colours
-    at the labelled frequency, the first colour at the burst centre. Luma
+    """Render the row-9 color bursts: a sinusoid between two 75% colors
+    at the labeled frequency, the first color at the burst center. Luma
     and chroma alternate together, so a decoder with a Y/C timing error
     shows the chroma displaced from the luma."""
     h, w = Y.shape
@@ -185,7 +185,7 @@ def _draw_chroma_bursts(Y: np.ndarray, U: np.ndarray, V: np.ndarray) -> None:
         x0, x1 = _px(xl, xr, w)
         y0, y1 = _px(yt, yb, h)
         xs = np.arange(x0, x1, dtype=np.float64)
-        m = 0.5 + 0.5 * np.cos(2.0 * np.pi * cpp * (xs - xc))   # 1 = colour a
+        m = 0.5 + 0.5 * np.cos(2.0 * np.pi * cpp * (xs - xc))   # 1 = color a
         Y[y0:y1, x0:x1] = np.rint(yb_ + (ya - yb_) * m).astype(np.uint16)[None, :]
         c0, c1 = (x0 + 1) // 2, (x1 + 1) // 2
         xs_c = 2.0 * np.arange(c0, c1, dtype=np.float64)
@@ -201,7 +201,7 @@ def _sin_to_y10(phase: np.ndarray) -> np.ndarray:
 
 def _draw_vertical_bursts(Y: np.ndarray) -> None:
     """Render the three near-horizontal stripe bursts in cells (4..6, 1):
-    sinusoids at the labelled TVL, tilted slightly from horizontal."""
+    sinusoids at the labeled TVL, tilted slightly from horizontal."""
     h, w = Y.shape
     for r in tp_chart.VERTICAL_BURST_REGIONS:
         xl, yt, xr, yb = r["extent"]
@@ -251,7 +251,7 @@ def _draw_radial_wedge(Y: np.ndarray, variant: str = "standard") -> None:
 
 def _draw_pulse_cells(Y: np.ndarray) -> None:
     """Render the 3 pulse-and-bar cells: each filled with its background
-    level, with a sin^2-shaped 2T pulse at the (sub-pixel) pulse centre."""
+    level, with a sin^2-shaped 2T pulse at the (sub-pixel) pulse center."""
     h, w = Y.shape
     for r in tp_chart.PULSE_REGIONS:
         xl, yt, xr, yb = r["extent"]
@@ -268,10 +268,10 @@ def _draw_pulse_cells(Y: np.ndarray) -> None:
 
 
 def _draw_pluge(Y: np.ndarray) -> None:
-    """Render the PLUGE boxes: 93.75% / 100% white pair, 35% grey, and
+    """Render the PLUGE boxes: 93.75% / 100% white pair, 35% gray, and
     7.5% / 0% black pair, with the bars that flank each inner patch."""
     for r in tp_chart.PLUGE_REGIONS:
-        if r["id"].endswith("_OUTER") or r["id"] == "PLUGE_GREY":
+        if r["id"].endswith("_OUTER") or r["id"] == "PLUGE_GRAY":
             _fill_rect(Y, None, None, r["extent"], r["expected_y10"])
     for r in tp_chart.PLUGE_REGIONS:
         if not r["id"].endswith("_INNER"):
@@ -287,7 +287,7 @@ def _draw_pluge(Y: np.ndarray) -> None:
 
 def _draw_wedge_column(Y: np.ndarray) -> None:
     """Render the frequency wedge in column 10: a fan of WEDGE_N_CYCLES
-    cycles centred on WEDGE_CENTER_X, white at the centre, whose
+    cycles centered on WEDGE_CENTER_X, white at the center, whose
     frequency rises linearly down the picture."""
     h, w = Y.shape
     xc = tp_chart.WEDGE_CENTER_X
@@ -302,7 +302,7 @@ def _draw_wedge_column(Y: np.ndarray) -> None:
 
 def _draw_bursts(Y: np.ndarray) -> None:
     """Render the fixed luma bursts as full-amplitude sinusoids, white at
-    the burst centre. frequency_MHz is the horizontal frequency; diagonal
+    the burst center. frequency_MHz is the horizontal frequency; diagonal
     bursts also have a vertical component fy_cycles_per_line."""
     h, w = Y.shape
     for r in tp_chart.BURST_REGIONS:
@@ -322,7 +322,7 @@ def _draw_bursts(Y: np.ndarray) -> None:
 
 def _draw_boundary_triangles(Y: np.ndarray, variant: str = "standard") -> None:
     """Render the 4 boundary arrows of a chart variant: black on the
-    grey background (standard), or white inside a black box (dvd)."""
+    gray background (standard), or white inside a black box (dvd)."""
     h, w = Y.shape
     for tri in tp_chart.boundary_triangles(variant):
         bc1 = tuple(int(v) for v in tri["ideal_back_corner_1"])
@@ -349,7 +349,7 @@ def _draw_black_circle(Y: np.ndarray) -> None:
     ry = float(bc["expected_radius_px"])
     rx = ry * tp_chart.NTSC_PAR_X_OVER_Y
     # Fixed-point coordinates (1/16 px) so the ring sits at its measured
-    # sub-pixel centre and radius.
+    # sub-pixel center and radius.
     shift = 4
     k = 1 << shift
     cv2.ellipse(
@@ -386,10 +386,10 @@ def synthesize(width: int = 720, height: int = 486,
     The frame is the chart as a nominal capture shows it (see the
     coordinate-system note in tp_chart): features sit at their measured
     sub-pixel positions. The moving zone plate, the text labels and the
-    small gradient disc at the top centre are not rendered."""
+    small gradient disk at the top center are not rendered."""
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     _draw_black_circle(Y)
     _draw_boundary_triangles(Y, variant)

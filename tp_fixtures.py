@@ -47,11 +47,11 @@ def _build_identity_ground_truth() -> Dict[str, Any]:
 
 
 def _shift_planes(Y, U, V, dx, dy):
-    """Roll planes by (dx, dy) with grey-background fill on the exposed
+    """Roll planes by (dx, dy) with gray-background fill on the exposed
     rows/columns. dx is in Y-coords (full-rate); chroma dx is dx // 2 since
     yuv422p10le subsamples horizontally."""
-    grey_y = tp_chart.GREY_BACKGROUND_Y10
-    grey_c = tp_chart.CHROMA_CENTER
+    gray_y = tp_chart.GRAY_BACKGROUND_Y10
+    gray_c = tp_chart.CHROMA_CENTER
 
     def _shift(plane, dx_p, dy_p, fill):
         h, w = plane.shape
@@ -62,9 +62,9 @@ def _shift_planes(Y, U, V, dx, dy):
         out[dy0:dy0 + (sy1 - sy0), dx0:dx0 + (sx1 - sx0)] = plane[sy0:sy1, sx0:sx1]
         return out
 
-    Y = _shift(Y, dx, dy, grey_y)
-    U = _shift(U, dx // 2, dy, grey_c)
-    V = _shift(V, dx // 2, dy, grey_c)
+    Y = _shift(Y, dx, dy, gray_y)
+    U = _shift(U, dx // 2, dy, gray_c)
+    V = _shift(V, dx // 2, dy, gray_c)
     return Y, U, V
 
 
@@ -102,18 +102,18 @@ def _rotation_matrix_about_center(theta_deg, cx=360.0, cy=243.0):
 
 def _rotate_planes(Y, U, V, theta_deg):
     import cv2
-    grey_y = int(tp_chart.GREY_BACKGROUND_Y10)
-    grey_c = int(tp_chart.CHROMA_CENTER)
+    gray_y = int(tp_chart.GRAY_BACKGROUND_Y10)
+    gray_c = int(tp_chart.CHROMA_CENTER)
     h, w = Y.shape
     M = _rotation_matrix_about_center(theta_deg, cx=w / 2.0, cy=h / 2.0)
     Y2 = cv2.warpAffine(Y, M, (w, h), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_y, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_y, flags=cv2.INTER_LINEAR)
     h2, w2 = U.shape
     Mc = _rotation_matrix_about_center(theta_deg, cx=w2 / 2.0, cy=h2 / 2.0)
     U2 = cv2.warpAffine(U, Mc, (w2, h2), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_c, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_c, flags=cv2.INTER_LINEAR)
     V2 = cv2.warpAffine(V, Mc, (w2, h2), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_c, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_c, flags=cv2.INTER_LINEAR)
     return Y2, U2, V2
 
 
@@ -242,8 +242,8 @@ def synthesize_with_ground_truth(
 # =====================================================================
 
 def draw_zone_plate(Y, center_y, center_x=None):
-    """Draw a luma zone plate disc (the synthesized chart leaves the
-    travelling one out) centred at (center_x, center_y)."""
+    """Draw a luma zone plate disk (the synthesized chart leaves the
+    traveling one out) centered at (center_x, center_y)."""
     zp = tp_chart.ZONE_PLATE
     cx = zp["center_x"] if center_x is None else center_x
     rx, ry = zp["radius_x_px"], zp["radius_y_lines"]
@@ -260,7 +260,7 @@ def draw_zone_plate(Y, center_y, center_x=None):
 
 def inject_chroma_offset(U, V, box, du, dv):
     """Add a constant chroma offset over a luma-coordinate box
-    (x, y, w, h): colour where the chart has none."""
+    (x, y, w, h): color where the chart has none."""
     x, y, w, h = box
     c0, c1 = x // 2, (x + w + 1) // 2
     for plane, d in ((U, du), (V, dv)):
@@ -269,7 +269,7 @@ def inject_chroma_offset(U, V, box, du, dv):
 
 
 def inject_subcarrier_luma(Y, box, amplitude, phase=0.0):
-    """Add a sinusoid at the colour subcarrier frequency to luma over a
+    """Add a sinusoid at the color subcarrier frequency to luma over a
     box (x, y, w, h): what a decoder leaves when chroma leaks into luma."""
     x, y, w, h = box
     xs = np.arange(x, x + w, dtype=np.float64)
@@ -356,7 +356,7 @@ def simulate_capture(
 
     shift_x / shift_y: picture displacement in the 486-line raster
         (positive = right / down). shift_y is whole lines.
-    scale_x: horizontal scale about the centre of the line (x = 359.5),
+    scale_x: horizontal scale about the center of the line (x = 359.5),
         e.g. 0.9962 for the digitally stored chart.
     blank_*: samples at each edge forced to blanking level (black).
     junk_top: the first N lines of the output raster carry something that
@@ -368,7 +368,7 @@ def simulate_capture(
     luma_gain / luma_offset: Y' = black + gain * (Y - black) + offset.
     setup_retained: the device did not remove NTSC setup (gain 0.925,
         black raised by 7.5% of the range), applied before gain/offset.
-    chroma_gain: scales U and V about the chroma centre.
+    chroma_gain: scales U and V about the chroma center.
     clip_low / clip_high: hard luma clip codes.
     chroma_clip: (low, high) hard clip codes for U and V.
 
@@ -383,7 +383,7 @@ def simulate_capture(
     dtype = Y.dtype
     black = float(tp_chart.BLACK_Y10)
     span = float(tp_chart.Y_RANGE)
-    centre = float(tp_chart.CHROMA_CENTER)
+    center = float(tp_chart.CHROMA_CENTER)
 
     # --- levels ---
     gain_eff = 1.0
@@ -394,8 +394,8 @@ def simulate_capture(
     gain_eff *= luma_gain
     off_eff = off_eff * luma_gain + luma_offset
     Yf = black + gain_eff * (Y.astype(np.float64) - black) + off_eff
-    Uf = centre + chroma_gain * (U.astype(np.float64) - centre)
-    Vf = centre + chroma_gain * (V.astype(np.float64) - centre)
+    Uf = center + chroma_gain * (U.astype(np.float64) - center)
+    Vf = center + chroma_gain * (V.astype(np.float64) - center)
 
     # --- clipping ---
     if clip_low is not None:
@@ -421,16 +421,16 @@ def simulate_capture(
     # --- blanking ---
     h, w = Y.shape
     if blank_top:
-        Y[:blank_top] = BLANK_Y10; U[:blank_top] = centre; V[:blank_top] = centre
+        Y[:blank_top] = BLANK_Y10; U[:blank_top] = center; V[:blank_top] = center
     if blank_bottom:
         Y[h - blank_bottom:] = BLANK_Y10
-        U[h - blank_bottom:] = centre; V[h - blank_bottom:] = centre
+        U[h - blank_bottom:] = center; V[h - blank_bottom:] = center
     if blank_left:
         Y[:, :blank_left] = BLANK_Y10
-        U[:, :(blank_left + 1) // 2] = centre; V[:, :(blank_left + 1) // 2] = centre
+        U[:, :(blank_left + 1) // 2] = center; V[:, :(blank_left + 1) // 2] = center
     if blank_right:
         Y[:, w - blank_right:] = BLANK_Y10
-        U[:, (w - blank_right) // 2:] = centre; V[:, (w - blank_right) // 2:] = centre
+        U[:, (w - blank_right) // 2:] = center; V[:, (w - blank_right) // 2:] = center
 
     # --- raster crop ---
     removed = 486 - int(out_height)
@@ -451,8 +451,8 @@ def simulate_capture(
         stair = BLANK_Y10 + (xs // 60 % 6) * 110          # 6-step staircase
         stair = np.where((xs > 400) & (xs < 660), BLANK_Y10, stair)
         Y[:junk_top] = stair.astype(Y.dtype)[None, :]
-        U[:junk_top] = centre
-        V[:junk_top] = centre
+        U[:junk_top] = center
+        V[:junk_top] = center
 
     # --- noise ---
     if noise_sigma > 0:

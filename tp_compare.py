@@ -6,7 +6,7 @@ page. There is no overall score: the page leads with an at-a-glance table
 of measured quantities, each marked against a tolerance band
 (tp_tolerances), then one section per topic in order of importance:
 
-  1 luma resolution        4 colour accuracy          7 vertical resolution
+  1 luma resolution        4 color accuracy          7 vertical resolution
   2 luma levels, clipping  5 chroma resolution, Y/C   8 picture position
   3 Y/C separation           timing                   9 decoder guess
                            6 transient response
@@ -29,10 +29,10 @@ from typing import Any, Dict, List, Optional, Tuple
 import tp_tolerances
 from tp_tolerances import grade
 
-SCHEMA_VERSION = 3          # must match tp_measure.SCHEMA_VERSION
+SCHEMA_VERSION = 4          # must match tp_measure.SCHEMA_VERSION
 NS_PER_PX = 1000.0 / 13.5
 
-# Categorical series colours, in fixed order (validated for the dark
+# Categorical series colors, in fixed order (validated for the dark
 # surface; a ninth capture reuses the order with a dashed line).
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05",
           "#e24d8b", "#0aac23", "#9887ef", "#eb6263"]
@@ -192,9 +192,9 @@ def _color(c: Dict[str, Any], i: int) -> str:
 
 
 def assign_series(captures: List[Dict[str, Any]]) -> None:
-    """Give each capture the colour it wears in every table and chart.
+    """Give each capture the color it wears in every table and chart.
 
-    Up to len(SERIES) captures get a colour each. Beyond that a colour
+    Up to len(SERIES) captures get a color each. Beyond that a color
     can no longer name a capture, so it names the capture's group
     instead (how the signal reached the processor, read from the file
     name) and the charts name a line when it is pointed at."""
@@ -360,7 +360,7 @@ def _clip_summary(c) -> Tuple[str, Optional[str]]:
 
 
 def _max_vector_error(c) -> Optional[float]:
-    vals = [x["vector_error_pct"] for x in _g(c, "levels", "colors_normalised", default=[])
+    vals = [x["vector_error_pct"] for x in _g(c, "levels", "colors_normalized", default=[])
             if x.get("vector_error_pct") is not None and x.get("status") in ("ok", "partial")]
     return max(vals) if vals else None
 
@@ -407,7 +407,7 @@ def capture_notes(c: Dict[str, Any]) -> List[str]:
 
 def render_glance(captures: List[Dict[str, Any]]) -> str:
     groups = [("Luma resolution", 2), ("Luma levels", 3), ("Y/C separation", 3),
-              ("Colour", 3), ("Chroma", 2), ("Transient", 1), ("Vertical", 1)]
+              ("Color", 3), ("Chroma", 2), ("Transient", 1), ("Vertical", 1)]
     top = "<tr><th rowspan='2'>Capture</th>" + "".join(
         f'<th colspan="{n}" class="grp">{_e(g)}</th>' for g, n in groups) + "</tr>"
     T = tp_tolerances.describe
@@ -418,21 +418,21 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
          + T("luma_response_4p2_db")),
         ("gain", "Luma gain error: negative is darker than nominal. " + T("luma_gain_pct")),
         ("black", "Black level error in IRE. " + T("black_level_ire")),
-        ("clipping", "Whether white, black or colour is clipped or compressed in this capture."),
-        ("cross-colour, still", "Colour created from luma detail on the still bursts, as a "
-         "percentage of a 100% colour. " + T("cross_color_pct")),
-        ("cross-colour, moving", "The same on the moving zone plate."),
+        ("clipping", "Whether white, black or color is clipped or compressed in this capture."),
+        ("cross-color, still", "Color created from luma detail on the still bursts, as a "
+         "percentage of a 100% color. " + T("cross_color_pct")),
+        ("cross-color, moving", "The same on the moving zone plate."),
         ("diagonal luma", "Luma detail kept on the diagonal bursts (lost when a comb "
-         "filter takes it for colour). " + T("luma_loss_db")),
+         "filter takes it for color). " + T("luma_loss_db")),
         ("gain", "Chroma gain (saturation) error. " + T("chroma_gain_pct")),
         ("hue", "Hue error in degrees. " + T("hue_deg")),
-        ("error", "Largest colour error left after removing the gain and hue errors, as a "
-         "percentage of a 100% colour. " + T("color_vector_error_pct")),
-        ("\u22123 dB point", "Chroma bandwidth, from the 0.5 / 1.0 / 1.5 MHz colour bursts. "
+        ("error", "Largest color error left after removing the gain and hue errors, as a "
+         "percentage of a 100% color. " + T("color_vector_error_pct")),
+        ("\u22123 dB point", "Chroma bandwidth, from the 0.5 / 1.0 / 1.5 MHz color bursts. "
          + T("chroma_minus3db_mhz")),
         ("Y/C delay", "Chroma position against luma: positive is chroma late (to the right). "
          + T("yc_delay_ns")),
-        ("2T ringing", "Ringing beside the chart's 2T grid lines, pooled (the pulse on grey "
+        ("2T ringing", "Ringing beside the chart's 2T grid lines, pooled (the pulse on gray "
          "when too few of them are in the picture). " + T("ringing_2t_pct")),
         ("300 TVL", "Amplitude of the 300 TVL vertical burst. "
          + T("vertical_response_300_pct")),
@@ -488,7 +488,7 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         guess = _g(c, "decoder_class", "label")
         kind = _g(c, "decoder_class", "decoder_class")
         if _is_svideo(c):
-            notes.append("S-Video input: luma and colour arrived apart"
+            notes.append("S-Video input: luma and color arrived apart"
                          + (f", yet the Y/C figures resemble a {guess}"
                             if guess and kind not in ("component", "not_applicable") else ""))
         elif guess and kind != "not_applicable":
@@ -509,7 +509,7 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         "glance", None, "At a glance",
         "One row per capture, most important measurements first. There is no overall "
         "score: which differences matter depends on the material and on what can be "
-        "corrected afterwards.",
+        "corrected afterward.",
         _table(head, rows, "data glance") + legend)
 
 
@@ -527,18 +527,18 @@ def _status_text(block: Optional[Dict[str, Any]]) -> str:
 
 
 RADIAL_TIP = ("On a composite decoder this is set by Y/C separation, not bandwidth: "
-              "a low figure means the comb filter took tilted fine detail for colour.")
+              "a low figure means the comb filter took tilted fine detail for color.")
 
 RADIAL_NOTE = (
     '<p class="legend"><strong>Reading the radial wedge limit.</strong> The spokes of the '
-    "star get finer toward its centre. Walking in from the rim, the limit is the first ring "
+    "star get finer toward its center. Walking in from the rim, the limit is the first ring "
     "where spoke contrast falls below half, in TV lines. It is not a second bandwidth "
     "figure and need not agree with the \u22123 and \u22126 dB points. The frequency wedge "
     "is vertical stripes, identical on every line, which a comb filter passes untouched. "
-    "The spokes are tilted, and a 2D comb filter takes tilted fine detail near the colour "
-    "subcarrier (3.58 MHz, about 284 TV lines) for colour and removes it from luma. So on a "
+    "The spokes are tilted, and a 2D comb filter takes tilted fine detail near the color "
+    "subcarrier (3.58 MHz, about 284 TV lines) for color and removes it from luma. So on a "
     "composite decoder a limit near 260 to 350 TV lines is a Y/C separation loss (section "
-    "3, where the same detail appears as false colour), and contrast can recover further "
+    "3, where the same detail appears as false color), and contrast can recover further "
     "in: a notch, not a cut-off. A decoder that keeps tilted detail on a still picture, or "
     "a source that was never composite, reads about 450, as the ideal chart itself does "
     "on this 720-pixel raster.</p>")
@@ -782,14 +782,14 @@ def render_levels(captures: List[Dict[str, Any]]) -> str:
                      + "".join(f"<th>{pct:g}%{' ' + names[pct] if pct in names else ''}</th>"
                                for pct in levels) + "</tr>", sw_rows, "data swatches"))
     pluge = _figures(captures, "_overview_levels.png",
-                     "PLUGE as captured (3x): white, grey and black cells", "strip")
+                     "PLUGE as captured (3x): white, gray and black cells", "strip")
     if pluge:
         pluge += ('<p class="legend">The white cell is a 100% square on a 94% surround, the '
                   "black cell a 0% square on a 7.5% surround. A square that cannot be told "
                   "from its surround is an end that has been clipped.</p>")
     body = (_table(head, rows)
             + '<p class="legend">A level error is only partly correctable: gain and offset can '
-              "be undone afterwards, but whatever was pushed past the end of the range in "
+              "be undone afterward, but whatever was pushed past the end of the range in "
               "the direction of the error is gone. <b>Clipped</b> is what this capture shows; "
               "a headroom note says what an ideal full-range source would lose at this gain "
               "even though this chart did not reach it.</p>"
@@ -798,7 +798,7 @@ def render_levels(captures: List[Dict[str, Any]]) -> str:
     return _section(
         "levels", 2, "Luma levels and clipping",
         "Brightness as delivered. A straight line is fitted through seven mid-range "
-        "references (grey steps, PLUGE grey, background); black and white references are "
+        "references (gray steps, PLUGE gray, background); black and white references are "
         "left out of the fit so that they can show clipping. The chart plots each "
         "reference's error: a sloping line is a gain error, a raised or lowered line an "
         "offset, and an end that bends back toward the nominal line is being clipped.",
@@ -813,22 +813,22 @@ def render_yc(captures: List[Dict[str, Any]]) -> str:
     if not any(c.get("yc_separation") for c in captures):
         return ""
     head = ("<tr><th rowspan='2'>Capture</th>"
-            "<th colspan='5' class='grp'>Cross-colour (% of a 100% colour)</th>"
+            "<th colspan='5' class='grp'>Cross-color (% of a 100% color)</th>"
             "<th colspan='4' class='grp'>Luma kept near the subcarrier</th>"
             "<th colspan='2' class='grp'>Subcarrier left in luma (% of range)</th></tr><tr>"
             + _th("diagonal bursts", "Still pattern, diagonal detail near the subcarrier: "
-                  "what a line comb mistakes for colour.")
+                  "what a line comb mistakes for color.")
             + _th("vertical bursts", "Still pattern, vertical stripes near 3.58 MHz: a comb "
                   "separates these; a notch filter does not.")
             + _th("radial wedge", "Still pattern, all orientations.")
             + _th("moving zone plate", "Moving pattern: a frame comb cannot use the "
                   "previous frame here.")
-            + _th("noise floor", "Chroma on plain grey in the same capture.")
+            + _th("noise floor", "Chroma on plain gray in the same capture.")
             + "<th>300 TVL diagonal</th><th>400 TVL diagonal</th><th>3.58 MHz burst</th>"
             + _th("wedge notch", "Depth of any dip in the wedge response between 3.2 and "
                   "4.0 MHz.")
-            + _th("flat colour", "Dot crawl inside flat saturated colour.")
-            + _th("colour edges", "Hanging dots on the lines beside a horizontal colour edge.")
+            + _th("flat color", "Dot crawl inside flat saturated color.")
+            + _th("color edges", "Hanging dots on the lines beside a horizontal color edge.")
             + "</tr>")
     rows, notes = [], []
     for i, c in enumerate(captures):
@@ -864,15 +864,15 @@ def render_yc(captures: List[Dict[str, Any]]) -> str:
         if not graded:
             notes.append(f"{_e(_label(c))}: not graded ({_e(yc.get('reason') or 'not a composite source')}).")
     crops = "".join(_figures(captures, suffix, caption, "burst") for suffix, caption in (
-        ("_overview_burst_300TVL.png", "300 TVL diagonal burst as captured (4x): grey stripes "
+        ("_overview_burst_300TVL.png", "300 TVL diagonal burst as captured (4x): gray stripes "
                                        "on the chart"),
         ("_overview_burst_400TVL.png", "400 TVL diagonal burst as captured (4x)"),
         ("_overview_burst_3p58.png", "3.58 MHz vertical-stripe burst as captured (4x)")))
     body = (_table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes) + crops)
     return _section(
         "yc", 3, "Y/C separation",
-        "A composite decoder has to split one signal back into luma and colour, and every "
-        "method leaves a signature. <b>Cross-colour</b> is colour appearing where the chart "
+        "A composite decoder has to split one signal back into luma and color, and every "
+        "method leaves a signature. <b>Cross-color</b> is color appearing where the chart "
         "has only black-and-white detail (rainbows). <b>Luma kept</b> shows the same detail "
         "missing from luma. <b>Subcarrier left in luma</b> is dot crawl and hanging dots. "
         "Still and moving patterns are separate because a frame comb is clean on a still "
@@ -880,7 +880,7 @@ def render_yc(captures: List[Dict[str, Any]]) -> str:
 
 
 # =====================================================================
-# 4. colour accuracy
+# 4. color accuracy
 # =====================================================================
 
 def _css_rgb(yuv) -> str:
@@ -896,25 +896,25 @@ _MATRIX_WORD = {"rec601": "Rec. 601 (as expected)",
                 "conv_709_to_601": "fits a 709-to-601 conversion better"}
 
 
-def render_colour(captures: List[Dict[str, Any]]) -> str:
+def render_color(captures: List[Dict[str, Any]]) -> str:
     head = ("<tr><th>Capture</th>"
-            + _th("Chroma gain", "Saturation error fitted over the six 75% colours. "
-                  "Clipped colour components are left out of the fit.")
-            + _th("Hue", "Rotation of the colours as a whole.")
-            + _th("Error after correction", "Largest and mean colour error once the luma "
+            + _th("Chroma gain", "Saturation error fitted over the six 75% colors. "
+                  "Clipped color components are left out of the fit.")
+            + _th("Hue", "Rotation of the colors as a whole.")
+            + _th("Error after correction", "Largest and mean color error once the luma "
                   "and chroma gain, offset and hue errors are removed, as a percentage of "
-                  "a 100% colour: what a proc amp could not fix.")
+                  "a 100% color: what a proc amp could not fix.")
             + "<th>Chroma clipping</th>"
             + _th("Saturation linearity", "Largest departure of the 33 / 67 / 100% "
                   "saturation steps from a straight line.")
             + _th("Hue shift with saturation", "Change of hue across the saturation steps "
                   "(differential phase).")
-            + _th("Matrix", "Which colour matrix the measured colours fit best.")
+            + _th("Matrix", "Which color matrix the measured colors fit best.")
             + "</tr>")
     rows = []
     for i, c in enumerate(captures):
         chroma = _g(c, "levels", "chroma", default={})
-        errs = [x["vector_error_pct"] for x in _g(c, "levels", "colors_normalised", default=[])
+        errs = [x["vector_error_pct"] for x in _g(c, "levels", "colors_normalized", default=[])
                 if x.get("vector_error_pct") is not None]
         verr = max(errs) if errs else None
         err_text = _pct(verr)
@@ -948,7 +948,7 @@ def render_colour(captures: List[Dict[str, Any]]) -> str:
     sw_rows = []
     for i, c in enumerate(captures):
         by_id = {col["id"]: col for col in c.get("colors") or []}
-        norm = {x["id"]: x for x in _g(c, "levels", "colors_normalised", default=[])}
+        norm = {x["id"]: x for x in _g(c, "levels", "colors_normalized", default=[])}
         cells = []
         for name in names:
             col = by_id.get(name)
@@ -968,16 +968,16 @@ def render_colour(captures: List[Dict[str, Any]]) -> str:
     swatches = ""
     if names:
         swatches = (
-            "<h3>The six 75% colours</h3>"
+            "<h3>The six 75% colors</h3>"
             '<p class="legend">Left swatch: the chart. Right swatch: as delivered, level '
             "errors included. Saturation is relative to the chart; the last figure is the "
             "error that remains after the gain, offset and hue errors are removed.</p>"
             + _table("<tr><th>Capture</th>" + "".join(f"<th>{_e(n)}</th>" for n in names)
                      + "</tr>", sw_rows, "data swatches"))
     return _section(
-        "colour", 4, "Colour accuracy",
-        "Saturation and hue from the colour patches at both ends of the top row. Gain and "
-        "hue errors are visible but mostly correctable; clipped colour is not, and the "
+        "color", 4, "Color accuracy",
+        "Saturation and hue from the color patches at both ends of the top row. Gain and "
+        "hue errors are visible but mostly correctable; clipped color is not, and the "
         "error after correction shows what is left once the simple errors are taken out.",
         _table(head, rows) + swatches)
 
@@ -1020,25 +1020,25 @@ def render_chroma_resolution(captures: List[Dict[str, Any]]) -> str:
             + "</tr>")
         text = _status_text(cr)
         if text:
-            notes.append(f"{_e(_label(c))}: colour bursts {text}.")
+            notes.append(f"{_e(_label(c))}: color bursts {text}.")
     return _section(
         "chroma", 5, "Chroma resolution and Y/C timing",
-        "The colour bursts in the bottom row alternate between two colours at 0.5, 1.0 and "
+        "The color bursts in the bottom row alternate between two colors at 0.5, 1.0 and "
         "1.5 MHz, luma and chroma in step. A sinusoid is fitted to luma and to chroma: the "
         "chroma amplitude, against what the capture's own chroma gain predicts, is the "
         "chroma response; the phase between the two is the Y/C delay. One pixel is 74 ns. "
-        "A delay that differs between the two colour pairs points to separate Cb and Cr "
+        "A delay that differs between the two color pairs points to separate Cb and Cr "
         "paths, as on a component connection.",
         _table(head, rows) + "".join(f'<p class="legend">{n}</p>' for n in notes)
         + _figures(captures, "_overview_chroma_bursts.png",
-                   "Colour bursts as captured (3x): 0.5, 1.0 and 1.5 MHz", "strip"))
+                   "Color bursts as captured (3x): 0.5, 1.0 and 1.5 MHz", "strip"))
 
 
 # =====================================================================
 # 6. transient response
 # =====================================================================
 
-_PULSES = (("PULSE_WOG", "white on grey"), ("PULSE_WOB", "white on black"),
+_PULSES = (("PULSE_WOG", "white on gray"), ("PULSE_WOB", "white on black"),
            ("PULSE_BOW", "black on white"))
 
 
@@ -1048,7 +1048,7 @@ def _pulse(c, pid) -> Optional[Dict[str, Any]]:
 
 
 def _pulse_profile(r: Dict[str, Any], half: int = 12) -> Optional[List[Optional[float]]]:
-    """Pulse profile as a percentage of its own height, centred on the
+    """Pulse profile as a percentage of its own height, centered on the
     peak, `half` samples either side."""
     prof = r.get("profile")
     base, peak = r.get("background_y10"), r.get("peak_y10")
@@ -1074,7 +1074,7 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
                   ring_tip + tp_tolerances.describe("ringing_2t_pct"),
                   colspan="2", **{"class": "grp"})
             + _th("Trail beside the grid lines", trail_tip, colspan="2", **{"class": "grp"})
-            + "<th colspan='2' class='grp'>Pulse on grey</th>"
+            + "<th colspan='2' class='grp'>Pulse on gray</th>"
             + _th("Undershoot below black", "The dip below black beside the white-on-black "
                   "pulse, as a percentage of the pulse height and relative to the "
                   "capture's own black. A path that clips at black removes it.",
@@ -1084,7 +1084,7 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
             + _th("after", ring_tip + "After: to the right of the line.")
             + _th("before", trail_tip + "Before: to the left of the line.")
             + _th("after", trail_tip + "After: to the right of the line.")
-            + _th("ringing", "The same ringing measure on the one pulse on grey.")
+            + _th("ringing", "The same ringing measure on the one pulse on gray.")
             + _th("echo", "Largest disturbance 15 to 25 pixels from the pulse.")
             + "</tr>")
     rows, footnotes = [], []
@@ -1100,7 +1100,7 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
             cells.append(_td(_num(grid.get(key), "{:.2f}", "%")))
         if c.get("pulse_response") and grid.get("status") != "ok":
             footnotes.append(f"{_e(_label(c))}: too few grid lines are in the picture; "
-                             "the pulse on grey gives the ringing figure.")
+                             "the pulse on gray gives the ringing figure.")
         wog = _pulse(c, "PULSE_WOG") or {}
         summary = _g(c, "pulse_response", "summary", default={})
         clipper = summary.get("black_clipper_present")
@@ -1126,7 +1126,7 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
                for d in range(-half, half + 1)]
         datasets.append(_dataset(c, i, pts))
     grid_chart = _chart("chart-grid-line", "Grid line, pooled, foot of the line magnified",
-                        "Time from the centre of the line (ns)", "Level (% of line depth)",
+                        "Time from the center of the line (ns)", "Level (% of line depth)",
                         datasets, x_unit=" ns", y_unit="%", y_digits=2,
                         ref_lines=[(0.0, "")], y_min=-3.0, y_max=6.0,
                         markers=True)
@@ -1170,7 +1170,7 @@ def render_transient(captures: List[Dict[str, Any]]) -> str:
         "half a sample between captures means nothing.",
         _table(head, rows) + notes + legend
         + _figures(captures, "_overview_pulses.png",
-                   "2T pulses as captured (3x): on grey, on black, on white", "strip")
+                   "2T pulses as captured (3x): on gray, on black, on white", "strip")
         + chart_html)
 
 
@@ -1305,7 +1305,7 @@ def render_position(captures: List[Dict[str, Any]]) -> str:
         "closed-caption data or head-switching noise) occupies them.",
         _table(head, rows) + regions
         + _details("Fiducial marks as captured",
-                   _figures(captures, "_fiducials.png", "Corner triangles, centre cross and "
+                   _figures(captures, "_fiducials.png", "Corner triangles, center cross and "
                             "circle crossings", "wide")))
 
 
@@ -1425,7 +1425,7 @@ def render_sources(captures: List[Dict[str, Any]]) -> str:
                   cls="txt")
             + _td("\u00d7".join(str(v) for v in size) if size else DASH, cls="txt")
             + _td(_e(meta.get("codec_name") or DASH), cls="txt")
-            + _td(_e({"standard": "analogue chart", "dvd": "DVD version of the chart"}.get(
+            + _td(_e({"standard": "analog chart", "dvd": "DVD version of the chart"}.get(
                 meta.get("chart_variant"), meta.get("chart_variant") or DASH)), cls="txt")
             + _td(f'{meta.get("frame_index", DASH)} '
                   f'<span class="small">(+{max(0, (meta.get("frames_read") or 1) - 1)} '
@@ -1631,7 +1631,7 @@ _CHART_JS = r"""
   function fmt(v, digits) {
     return (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(digits);
   }
-  // With more captures than colours a line is named by pointing at it:
+  // With more captures than colors a line is named by pointing at it:
   // the nearest one is drawn heavier and the tooltip carries its name.
   function pointAt(event, active, chart) {
     var at = active.length ? active[0].datasetIndex : -1;
@@ -1812,7 +1812,7 @@ _ZOOM_JS = r'''
 
 _SECTIONS = [("glance", "At a glance"), ("resolution", "1 Luma resolution"),
              ("levels", "2 Levels and clipping"), ("yc", "3 Y/C separation"),
-             ("colour", "4 Colour"), ("chroma", "5 Chroma resolution, Y/C timing"),
+             ("color", "4 Color"), ("chroma", "5 Chroma resolution, Y/C timing"),
              ("transient", "6 Transient response"), ("vertical", "7 Vertical resolution"),
              ("position", "8 Picture position"), ("decoder", "9 Decoder guess"),
              ("appendix", "Appendix"), ("measures", "Reading the measures")]
@@ -1830,7 +1830,7 @@ def render_page(captures: List[Dict[str, Any]]) -> str:
     del _CHARTS[:]
     body = "".join(part for part in (
         render_glance(captures), render_resolution(captures), render_levels(captures),
-        render_yc(captures), render_colour(captures), render_chroma_resolution(captures),
+        render_yc(captures), render_color(captures), render_chroma_resolution(captures),
         render_transient(captures), render_vertical(captures), render_position(captures),
         render_decoder(captures), render_appendix(captures), render_measures()))
     present = [(sid, name) for sid, name in _SECTIONS if f'<section id="{sid}">' in body]

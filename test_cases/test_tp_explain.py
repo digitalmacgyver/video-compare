@@ -10,7 +10,7 @@ import tp_chart
 import tp_explain
 
 
-def _grey(image):
+def _gray(image):
     return image.astype(np.float64).mean(axis=2)
 
 
@@ -21,7 +21,7 @@ def _rows(key):
 
 def test_every_explainer_has_text_and_a_row_of_same_sized_pictures():
     ids = [e["id"] for e in tp_explain.EXPLAINERS]
-    assert ids == ["db", "mhz", "levels", "rms", "ns", "colour", "ringing"], ids
+    assert ids == ["db", "mhz", "levels", "rms", "ns", "color", "ringing"], ids
     for e in tp_explain.EXPLAINERS:
         assert e["title"] and e["caption"] and len(e["text"]) >= 2, e["id"]
         examples = e["examples"]()
@@ -36,38 +36,38 @@ def test_every_explainer_has_text_and_a_row_of_same_sized_pictures():
 def test_decibel_examples_have_the_stated_contrast():
     examples = _rows("db")
     assert len(examples) == len(tp_explain.DB_STEPS)
-    full = _grey(examples[0][1]).std()
+    full = _gray(examples[0][1]).std()
     assert full > 60.0                                  # a full-contrast burst
     for db, (label, image) in zip(tp_explain.DB_STEPS, examples):
         want = 10.0 ** (db / 20.0)
-        got = _grey(image).std() / full
+        got = _gray(image).std() / full
         assert abs(got - want) < 0.02, (db, got, want)
         assert f"{want * 100:.0f}%" in label or db == 0, label
     assert "71%" in examples[2][0] and "50%" in examples[3][0]
 
 
-def test_frequency_examples_are_labelled_in_both_units_and_get_finer():
+def test_frequency_examples_are_labeled_in_both_units_and_get_finer():
     examples = _rows("mhz")
     widths = []
     for mhz, (label, image) in zip(tp_explain.FREQUENCIES_MHZ, examples):
         assert f"{mhz:g} MHz" in label
         assert f"{mhz * tp_chart.TVL_PER_MHZ:.0f} TV lines" in label
-        row = _grey(image)[image.shape[0] // 2]
+        row = _gray(image)[image.shape[0] // 2]
         mid = (row.max() + row.min()) / 2.0
         assert row.max() > 200 and row.min() < 60       # the slice holds stripes only
         edges = np.flatnonzero(np.diff((row > mid).astype(int)) != 0)
         assert 9 <= len(edges) <= 12, (mhz, len(edges))  # five cycles at every frequency
         widths.append(int(edges[-1] - edges[0]))
     assert all(b < a for a, b in zip(widths, widths[1:])), widths    # ... ever narrower
-    # no tick mark: the grey either side of the stripes is plain
+    # no tick mark: the gray either side of the stripes is plain
     for _, image in examples:
-        g = _grey(image)
+        g = _gray(image)
         for flank in (g[:, :12], g[:, -12:]):
             assert flank.std() < 1.0 and 100.0 < flank.mean() < 150.0
 
 
 def test_level_examples_show_gain_clipping_and_setup():
-    chart, low, clipped, setup = [_grey(image) for _, image in _rows("levels")]
+    chart, low, clipped, setup = [_gray(image) for _, image in _rows("levels")]
     third = chart.shape[1] // 3
     white, black = slice(8, third - 8), slice(2 * third + 8, chart.shape[1] - 8)
     # the white cell: an inner 100% square on a 94% surround
@@ -81,14 +81,14 @@ def test_level_examples_show_gain_clipping_and_setup():
     assert 15.0 < setup[20:-20, black].min() < 25.0      # 7.5% of 255
 
 
-def _colourfulness(image):
+def _colorfulness(image):
     f = image.astype(np.float64)
     return float(np.abs(f - f.mean(axis=2, keepdims=True)).mean())
 
 
-def test_rms_examples_grow_from_no_colour():
+def test_rms_examples_grow_from_no_color():
     examples = _rows("rms")
-    amounts = [_colourfulness(image) for _, image in examples]
+    amounts = [_colorfulness(image) for _, image in examples]
     assert amounts[0] < 0.5                              # the chart: black and white
     assert all(b > a for a, b in zip(amounts, amounts[1:])), amounts
     assert amounts[-1] > 10.0 * amounts[1]
@@ -96,7 +96,7 @@ def test_rms_examples_grow_from_no_colour():
         assert f"{pct:g}% RMS" in label
 
 
-def test_delay_examples_move_the_colour_and_not_the_brightness():
+def test_delay_examples_move_the_color_and_not_the_brightness():
     examples = _rows("ns")
     base = examples[0][1].astype(np.float64)
     moved = [np.abs(image.astype(np.float64) - base).mean() for _, image in examples]
@@ -106,20 +106,20 @@ def test_delay_examples_move_the_colour_and_not_the_brightness():
     assert "300 ns" in examples[3][0] and "4 px" in examples[3][0]
 
 
-def test_colour_examples_turn_the_hue_and_then_fade():
+def test_color_examples_turn_the_hue_and_then_fade():
     chart, hue5, hue15, fade10, fade30 = [image.astype(np.float64)
-                                           for _, image in _rows("colour")]
+                                           for _, image in _rows("color")]
     d5, d15 = np.abs(hue5 - chart).mean(), np.abs(hue15 - chart).mean()
     assert 0.0 < d5 < d15
-    c = [_colourfulness(x) for x in (chart, fade10, fade30)]
+    c = [_colorfulness(x) for x in (chart, fade10, fade30)]
     assert c[0] > c[1] > c[2]
-    assert abs(_colourfulness(hue15) - c[0]) < 0.15 * c[0]     # turned, not faded
+    assert abs(_colorfulness(hue15) - c[0]) < 0.15 * c[0]     # turned, not faded
 
 
 def test_ringing_examples_ring_by_the_stated_amount():
     import tp_measure
     for pct, (label, image) in zip(tp_explain.RINGING_STEPS_PCT, _rows("ringing")):
-        g = _grey(image)
+        g = _gray(image)
         scale = 4
         profile = g[g.shape[0] // 2, scale // 2::scale]          # one sample per chart pixel
         line = tp_measure.line_transient(profile, 0.0, float(np.argmax(profile)), +1) \
@@ -163,11 +163,11 @@ def test_report_ends_with_the_explainers():
 TESTS = [
     test_every_explainer_has_text_and_a_row_of_same_sized_pictures,
     test_decibel_examples_have_the_stated_contrast,
-    test_frequency_examples_are_labelled_in_both_units_and_get_finer,
+    test_frequency_examples_are_labeled_in_both_units_and_get_finer,
     test_level_examples_show_gain_clipping_and_setup,
-    test_rms_examples_grow_from_no_colour,
-    test_delay_examples_move_the_colour_and_not_the_brightness,
-    test_colour_examples_turn_the_hue_and_then_fade,
+    test_rms_examples_grow_from_no_color,
+    test_delay_examples_move_the_color_and_not_the_brightness,
+    test_color_examples_turn_the_hue_and_then_fade,
     test_ringing_examples_ring_by_the_stated_amount,
     test_figures_are_png_data_urls_keyed_by_explainer,
     test_report_ends_with_the_explainers,

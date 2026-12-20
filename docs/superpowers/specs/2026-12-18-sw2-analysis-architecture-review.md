@@ -24,8 +24,8 @@ regions, render a comparison) is sound. Three things in it are not:
 2. **Levels are measured but not understood.** Two captures hard-clip white at code 940 and
    retain NTSC setup. The report shows neither; it shows low scores instead.
 3. **The luma frequency response is biased.** The wedge is measured with a window wider
-   than the wedge, and its catalogued position is half a cell too high, so every point is
-   labelled 0.5 MHz too high and the 5.0-5.5 MHz end is never measured. Every device
+   than the wedge, and its cataloged position is half a cell too high, so every point is
+   labeled 0.5 MHz too high and the 5.0-5.5 MHz end is never measured. Every device
    appears to roll off more than it does.
 
 The recommended changes are a constrained picture locator, per-region validity, a
@@ -48,7 +48,7 @@ A person choosing between capture chains wants to know, for each chain:
 - What the chain adds that was not in the source (rainbows, crawling dots, ringing).
 - Where the picture sits in the frame and how much of it is missing.
 
-The last item is a fact about the chain, not a quality judgement. It must never change the
+The last item is a fact about the chain, not a quality judgment. It must never change the
 other three.
 
 ### 2.2 The measurement chain
@@ -127,24 +127,24 @@ the audit in `docs/sw2_chart_layout.md`.)
 
 ### 3.2 Sampling
 
-**Windows are tiny and one catalog centre is off.** `tp_chart._SAMPLE` (line 117) takes
+**Windows are tiny and one catalog center is off.** `tp_chart._SAMPLE` (line 117) takes
 20% of the box: 6x4 px for tartan and 6x2 px for grays (`tp_measure.sample_region`, lines
 143-145). Measured patch extents on snellhd:
 
-| Patch row | Real rows | Catalog centre | Margin below centre |
+| Patch row | Real rows | Catalog center | Margin below center |
 |---|---|---|---|
 | Tartan top | 1-18 | 12 | 6 |
 | Tartan bottom | 19-38 | 29-30 | 8 |
 | Gray strip | 39-48 | 46-47 | 2 |
 
-The gray centre sits 2.5 lines below the strip's true centre (43.5). A reading of G1
+The gray center sits 2.5 lines below the strip's true center (43.5). A reading of G1
 (233.8 with correct placement) becomes 363 with a 3-line error and 493 with 4 lines.
 Horizontally the patches are flat over about 24 px, so the 6 px width is needlessly small.
 
 **Failures are silent.**
 - Windows are clamped to the frame without a flag; a fully-outside window returns NaN.
-- Padded rows are grey 502/512 and are measured as picture.
-- Only the box centre is projected; the window keeps its ideal size and orientation.
+- Padded rows are gray 502/512 and are measured as picture.
+- Only the box center is projected; the window keeps its ideal size and orientation.
 - The only validity signal in the JSON is the capture-level registration flag.
 
 **Unused redundancy.** The chart carries a second, mirrored tartan and gray set at the top
@@ -206,7 +206,7 @@ bottom. `tp_freq` (lines 43-68, 160-206) takes one row of a fixed 28 px box
 (x=556..584) and runs a 28-sample FFT (bin spacing 0.48 MHz). Low in the wedge the fan
 fills about 60% of the window, so the amplitude is under-read.
 
-**The wedge is catalogued half a cell too high.** The frequency of the fan was measured
+**The wedge is cataloged half a cell too high.** The frequency of the fan was measured
 row by row from its period (windowed FFT of each row, 0.008 MHz rms about a straight line)
 on snellhd, iq and the DVD rip. All three agree:
 
@@ -222,14 +222,14 @@ on snellhd, iq and the DVD rip. All three agree:
 - The 3, 4 and 5 MHz points fall on the horizontal grid lines at rows 216, 270 and 324,
   which act as tick marks; the printed numerals sit just above their lines.
 - `WEDGE_COLUMN` assumes the fan spans rows 108-324. It actually spans rows 135-353, so
-  every catalogued wedge point is labelled 0.5 MHz too high, the "2.0 MHz" box straddles
+  every cataloged wedge point is labeled 0.5 MHz too high, the "2.0 MHz" box straddles
   the top of the fan (hence its 10% reading), and the 5.0-5.5 MHz end is never measured.
 - That top end is where the pipelines differ most. At 5.2 MHz snellhd's row amplitude is
   down to about 645 codes peak-to-peak while iq and the DVD rip still show about 855.
   Frequency is set by the pattern, so a band-limited pipeline shows the same period with
   less amplitude; it does not shorten the frequency axis.
 
-**Effect.** A per-row least-squares sine fit restricted to the fan, normalised to each
+**Effect.** A per-row least-squares sine fit restricted to the fan, normalized to each
 capture's own black-to-white amplitude, was compared with the stored results:
 
 | Capture | 3.0 MHz new / old | 4.0 MHz new / old | 4.5 MHz new / old |
@@ -251,7 +251,7 @@ noticeably below 4.5 MHz. Both methods repeat to better than 0.1% across frames 
 the problem is bias, not noise.
 
 **Other issues.**
-- Response is normalised to an absolute 876 codes (`tp_freq.measure`), not to the
+- Response is normalized to an absolute 876 codes (`tp_freq.measure`), not to the
   capture's low-frequency amplitude, so a gain error shifts every dB figure. The 2.0 MHz
   wedge point reads about 10% on every capture, a search-band failure.
 - Three different limiting-resolution figures exist (`tp_freq._summarize`,
@@ -281,7 +281,7 @@ the problem is bias, not noise.
 - "Overall" is an unweighted mean of ten 0-100 scores (`render_overall_summary`,
   `tp_compare.py:245`); NaN categories drop out silently.
 - Picture shift and truncation are not shown. `padding_offsets` is never rendered and
-  `_score_geometry` (line 192) ignores the centre offset it computes.
+  `_score_geometry` (line 192) ignores the center offset it computes.
 - Row labels: the two at-a-glance tables use the JSON basename (lines 482, 628); every
   other table uses the capture name.
 - Sign convention: the Luma Scale table prints `gain_pct_loss` with a plus sign (line
@@ -311,7 +311,7 @@ Proposed report order:
 | # | Section | Ease | Importance | Chart features |
 |---|---|---|---|---|
 | 1 | Luma resolution: response curve, -3/-6 dB, limiting TVL | medium | highest | frequency wedge, 3.58/4.43/4.286 bursts, radial wedge |
-| 2 | Luma levels and clipping: black level, gain, linearity, headroom, clip evidence | easy | highest | gray steps (both sets), PLUGE, pulse-and-bar, grey background |
+| 2 | Luma levels and clipping: black level, gain, linearity, headroom, clip evidence | easy | highest | gray steps (both sets), PLUGE, pulse-and-bar, gray background |
 | 3 | Y/C separation: cross-color, luma lost near subcarrier, dot crawl, hanging dots | medium | high for composite | diagonal bursts, zone plate, radial wedge, tartan edges, red box |
 | 4 | Color accuracy: saturation, hue, per-color vectors, chroma clipping | easy | medium-high | tartan (both sets), magenta staircase, red box |
 | 5 | Chroma resolution and Y/C timing | medium | medium | 0.5/1.0/1.5 MHz color bursts, tartan transitions |
@@ -347,8 +347,8 @@ Replaces the free affine in `tp_register.py`.
   the interior. *As built (`tp_locate.py`):* the row offset is the whole-line shift that
   best correlates the capture's per-row mean darkness with the ideal chart's (search
   +/-40 lines); the horizontal shift and scale are a robust straight-line fit through the
-  sub-pixel centres of all 56 vertical grid-line segments; the correlation with the placed
-  ideal is one of the self-checks. Darkness is measured relative to the frame's own grey
+  sub-pixel centers of all 56 vertical grid-line segments; the correlation with the placed
+  ideal is one of the self-checks. Darkness is measured relative to the frame's own gray
   and black, so level errors do not affect the result.
 - **Quality:** the flag is based on agreement between independent estimates (grid model,
   correlation, existing landmark fit as a cross-check) and on self-checks of the result
@@ -379,8 +379,8 @@ from agreement with the placed ideal chart, row by row and column by column inwa
 each edge. That catches a third way of losing picture besides falling off the raster and
 being blanked: dvsc puts two lines of a test signal and a black line where chart rows 3-5
 should be. Level patches are measured by interquartile mean over five frames on the part
-of the catalogued window that is picture, kept 4 px and 1 line clear of any edge where
-picture was lost. Each colour and grey level is then one result from its two or three
+of the cataloged window that is picture, kept 4 px and 1 line clear of any edge where
+picture was lost. Each color and gray level is then one result from its two or three
 patches. Self-checks are uniformity of the window and agreement between patches. Gray
 neutrality is recorded but does not disqualify a patch: dvsc shows real chroma disturbance
 on its gray steps, which is a finding about the device, not a misplaced window.
@@ -390,7 +390,7 @@ on its gray steps, which is a finding about the device, not a misplaced window.
 - **As delivered:** black level in codes and IRE, luma gain, linearity residual after the
   gain and offset fit, chroma gain, hue. A black level near +7.5 IRE with unity gain is
   named as "setup not removed". Built on `fit_gray_ramp` and `diagnose_levels`, extended
-  with PLUGE, pulse-and-bar and grey-background levels.
+  with PLUGE, pulse-and-bar and gray-background levels.
 - **Clipping, two separate alerts per end (white, black, chroma):**
   - **Actual clipping** (primary): chart content was destroyed in this capture. Evidence:
     collapsed separation of the PLUGE pairs, flat-topped 2T pulses, the black-clipper
@@ -404,13 +404,13 @@ on its gray steps, which is a finding about the device, not a misplaced window.
     source levels above 100/1.05 = 95.2% would be clipped.
   - The clip ceiling and floor are measured where the capture shows them (codes at which
     values pile up) and otherwise taken as the hard limits (4-1019).
-- **Everything else is normalised** by the fitted gain and offset before comparison, so
+- **Everything else is normalized** by the fitted gain and offset before comparison, so
   one level error is reported once.
 
 *As built (`tp_levels.py`, bands in `tp_tolerances.py`):*
 
 - The luma line is fitted through seven mid-range references only (four gray steps, the
-  35% PLUGE box, the grey background, the 20% pulse background). The 0, 7.5, 93.75 and
+  35% PLUGE box, the gray background, the 20% pulse background). The 0, 7.5, 93.75 and
   100% references are kept out of the fit, so a clipped end cannot bend it; they are
   then compared with where the line puts them.
 - An end is **clipping** when its PLUGE pair has lost more than half its separation or
@@ -418,17 +418,17 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   and 1.5%. The pair comparison is relative to the capture's own gain, so a dim capture
   is not mistaken for a clipping one. If the PLUGE is out of picture the pulse-cell
   backgrounds still give the shortfall.
-- Chroma gain and hue are one complex gain fitted to the U and V of the six 75% colours.
+- Chroma gain and hue are one complex gain fitted to the U and V of the six 75% colors.
   A component is clipped when it sits on the most extreme value its plane reaches in the
-  picture and the fit puts it more than 3% of a 100% colour beyond. Clipped components
+  picture and the fit puts it more than 3% of a 100% color beyond. Clipped components
   are dropped and the fit repeated, so dvsc reads its true +32% and not the clipped
   figure. The 100% red and the two upper staircase steps are clip detectors only.
 - Flat-topped pulses and the black-clipper pulse are not used yet; they belong with the
   transient measurements.
 - Measured on the seven sources: es35v and dvsc retain setup (+8.0 and +7.2 IRE) and
   clip white at 940, losing 4.6% and 6.2% of the range; dvsc also clips chroma at 960,
-  losing colour above 76% saturation; snellld is 9.4% low with nothing clipped. After
-  normalisation every colour on every source is within 2.1% of a 100% colour.
+  losing color above 76% saturation; snellld is 9.4% low with nothing clipped. After
+  normalization every color on every source is within 2.1% of a 100% color.
 - The DVD chart's bottom-left staircase is blue, not magenta; the catalog carries both.
 
 ### 5.5 Resolution
@@ -470,35 +470,35 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   left/right quadrants. The chart's own star falls to half amplitude at about 460 TVL
   (DVD rip 465, snell and es35v 454-455), so that figure means "as good as the chart".
   dps, dvsc and iq read 280-345 TVL because their decoders turn diagonal detail into
-  colour; that belongs with Y/C separation. The DVD chart's star has 19 spoke pairs.
+  color; that belongs with Y/C separation. The DVD chart's star has 19 spoke pairs.
 
 ### 5.6 Y/C separation and decoder guess
 
 - Artifact measures expressed relative to the capture's full-scale luma and chroma.
 - "Luma lost near subcarrier" taken from the diagonal bursts and the wedge notch depth.
-- Static against moving behaviour from the zone plate across frames.
+- Static against moving behavior from the zone plate across frames.
 - Classifier rules rewritten on those quantities, without a single-term veto.
 
 *As built (`tp_artifacts.measure_yc`, `tp_classify.classify_yc`):*
 
-- **Cross-colour** is chroma RMS where the chart has none, as a percentage of a 100%
-  colour at the capture's own chroma gain, with the capture's chroma noise (read on plain
-  grey) reported beside it as the floor. Static: the two diagonal bursts, five
-  vertical-stripe bursts and the radial wedge. Moving: the zone plate, whose disc is
+- **Cross-color** is chroma RMS where the chart has none, as a percentage of a 100%
+  color at the capture's own chroma gain, with the capture's chroma noise (read on plain
+  gray) reported beside it as the floor. Static: the two diagonal bursts, five
+  vertical-stripe bursts and the radial wedge. Moving: the zone plate, whose disk is
   located in every frame so the figure does not depend on where it is.
 - **Luma lost** near the subcarrier: the diagonal bursts' amplitude from the resolution
   fits, in dB, and the depth of any dip in the wedge between 3.2 and 4.0 MHz against a
   line through its shoulders.
 - **Subcarrier left in luma**: a sine fit at 3.58 MHz on every row, frame by frame (dot
   crawl inverts each frame, so averaging frames first would cancel it). The median row
-  inside flat colour is dot crawl; the strongest row across a horizontal colour edge is
+  inside flat color is dot crawl; the strongest row across a horizontal color edge is
   hanging dots. The old measure was the peak-to-peak of any texture.
 - **Decoder guess**: four rules (notch, 2D comb, 3D comb, component), each the plain
   average of ramped terms, noise floor removed first. A source with no moving pattern
   and clean still patterns is reported as "clean on still patterns", not guessed.
 - Measured on the six devices:
 
-  | Capture | Diagonal cross-colour | Diagonal luma | Moving zone plate | Hanging dots | Guess |
+  | Capture | Diagonal cross-color | Diagonal luma | Moving zone plate | Hanging dots | Guess |
   |---|---|---|---|---|---|
   | dps | 93% | -24 dB | 39% | 10.7% | 2D comb, plain |
   | dvsc | 82% | -43 dB | 35% | 0.9% | 2D comb, adaptive |
@@ -508,8 +508,8 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   | snellld | 0.4% | -0.3 dB | 28% | 0.8% | 3D comb |
 
   No device shows a notch (vertical stripes at 3.58 MHz pass untouched everywhere). The
-  three 2D combs turn the diagonal bursts almost entirely into colour; the three frame
-  combs are clean on still patterns and show 26-38% colour on the moving zone plate.
+  three 2D combs turn the diagonal bursts almost entirely into color; the three frame
+  combs are clean on still patterns and show 26-38% color on the moving zone plate.
   The old classifier called dps and iq "undetermined".
 - The DVD rip is marked not applicable: its zone plate does not move and the chart was
   never composite-encoded.
@@ -531,15 +531,15 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   notes, what could not be measured, the decoder guess). Picture position carries no mark.
 - Nine sections follow in the same order, each with one table of physical quantities and
   the picture that explains it: the response curves, the level error by source level (a
-  clipped end bends back to the nominal line), the diagonal bursts as captured, colour
+  clipped end bends back to the nominal line), the diagonal bursts as captured, color
   swatches as delivered, the 2T pulse profiles.
 - Every measured section shows the chart feature it measured, as captured, after the same
   crop from the synthesized chart: PLUGE cells and level swatches (2), diagonal bursts (3),
-  colour swatches (4), colour bursts (5), 2T pulses (6), vertical bursts (7). Crops of fine
+  color swatches (4), color bursts (5), 2T pulses (6), vertical bursts (7). Crops of fine
   stripes are shown at a whole-number scale, because a fractional one draws a pattern that
   is not in the capture.
 - Row labels are the capture file names without the prefix most of them share, the same in
-  every table and chart; a capture keeps one colour throughout. Gain is signed (negative is
+  every table and chart; a capture keeps one color throughout. Gain is signed (negative is
   below nominal) everywhere.
 - The JSON has a schema version. `tp_compare` refuses a file from another layout with a
   message that says to re-measure; `tp_report` re-measures such a file by itself.
@@ -551,36 +551,36 @@ on its gray steps, which is a finding about the device, not a misplaced window.
   | Was | Read on a clean source | Now |
   |---|---|---|
   | Vertical bursts by FFT over a 28-line window | 99 / 89 / 76% (window does not hold whole cycles) | sine fit down each column: 100 / 100 / 100% |
-  | Chroma bursts by single-row FFT against 896 codes | 62 / 48 / 71%, not monotonic | sine fit of U and V along the two colours, against the capture's chroma gain: 100 / 99 / 99% |
+  | Chroma bursts by single-row FFT against 896 codes | 62 / 48 / 71%, not monotonic | sine fit of U and V along the two colors, against the capture's chroma gain: 100 / 99 / 99% |
   | Black clipper: any background sample below code 64 | "present" on both captures that retain setup | undershoot beside the white-on-black pulse relative to the capture's own black: kept on all six |
 
 - **Ringing, corrected after the first report (schema version 3).** The first measure
-  took the largest deviation of either sign from 3 px out beside the pulse on grey. On
+  took the largest deviation of either sign from 3 px out beside the pulse on gray. On
   most sources that is the skirt of the pulse itself, which has the pulse's own sign: it
   read 4.1% on dps, 3.0% on the DVD source and 2.6 to 2.8% on the Snell decoders, none
   of which ring by that much. A 2T line never crosses its background, so ringing is now
   the largest excursion of the *opposite* sign 3 to 8 px from the line, and whatever is
   left 5 to 16 px out is reported apart as the trail (RMS). Both are measured on the
   vertical grid lines, which are 2T pulses like the pulse cells but can be pooled: eight
-  segments with plain grey for 25 px either side (`tp_chart.RINGING_GRID_SEGMENTS`), each
-  aligned on its own sub-pixel centre, median across segments, mean of the frames read.
+  segments with plain gray for 25 px either side (`tp_chart.RINGING_GRID_SEGMENTS`), each
+  aligned on its own sub-pixel center, median across segments, mean of the frames read.
   Results: es35v 1.0% before and 1.6% after the line; dps 0.2% ringing but a 0.55% trail
-  to the right; everything else under 0.7%; the DVD source 0.3%. The pulse on grey gives
+  to the right; everything else under 0.7%; the DVD source 0.3%. The pulse on gray gives
   the figure when fewer than five segments are in the picture.
 - The same check corrected two widths in the catalog. Every source, the DVD version
-  included, measures the grid lines and the pulses on grey and on white at 250 ns at half
+  included, measures the grid lines and the pulses on gray and on white at 250 ns at half
   height (the chart description's NTSC 2T) and the pulse on black at 205 ns; the catalog
   had 168 ns and 200 ns.
 - 2T lines carry almost nothing above 4 MHz and do not provoke ringing at the top of the
   band. dps shows that kind beside the bottom of the frequency wedge (about 1.2% RMS, 3 to
   14 px beyond the fan at 5.2 to 5.4 MHz, alternating pixel to pixel). It is noted in the
-  report and deliberately not measured yet: further artefacts are to be taken as a batch.
+  report and deliberately not measured yet: further artifacts are to be taken as a batch.
 - The report ends with an appendix that explains each unit it uses, with one row of
   pictures per unit drawn from the synthesized chart by `tp_explain.py` (a burst at 0, -3
   and -6 dB, a pulse with 2 and 5% ringing, and so on).
 - New from the same fit: **Y/C delay**, the phase of the chroma sinusoid against the luma
-  one in each colour burst. Four devices are within 10 ns. The two component-output
-  captures differ between colour pairs (dvsc: red/cyan -177 ns, blue/yellow -53 ns; es35v:
+  one in each color burst. Four devices are within 10 ns. The two component-output
+  captures differ between color pairs (dvsc: red/cyan -177 ns, blue/yellow -53 ns; es35v:
   -47 and +83 ns), which is what separate Cb and Cr paths would give.
 
 ## 6. Tolerance bands (proposed, for discussion)
@@ -598,13 +598,13 @@ references; the rest are proposals to be tuned.
 | Luma response at 4.2 MHz | within 1 dB | within 3 dB | proposal |
 | 2T ringing | under 2% | under 5% | Tektronix graticule marks |
 | Y/C delay | under 40 ns | under 75 ns | unverified; needs a primary source |
-| Cross-colour (added in step 7) | under 2% | under 10% | proposal |
+| Cross-color (added in step 7) | under 2% | under 10% | proposal |
 | Luma kept near the subcarrier (step 7) | above -1 dB | above -3 dB | proposal |
 | Subcarrier left in luma (step 7) | under 1% | under 3% | proposal |
 | Chroma -3 dB point (step 8) | at least 1.0 MHz | at least 0.5 MHz | proposal; NTSC I is 1.3 MHz, Q 0.5 MHz |
 | Vertical response at 300 TVL (step 8) | at least 90% | at least 70% | proposal |
 
-The 2.6 to 4.1% first read on the pulse on grey for the DVD source, the Snell decoders
+The 2.6 to 4.1% first read on the pulse on gray for the DVD source, the Snell decoders
 and dps was not ringing: see the correction under 5.7. Measured as below, no source
 exceeds 1.6% and the 2% line marks none of them.
 
@@ -620,7 +620,7 @@ the dependency chain in section 2.2.
 3. **Picture locator and raster report** (5.2). Regression expectations: es35v 1 line up,
    dvsc 3 lines up, dps 2 px right, dvdrip 5 lines up.
 4. **Region validity and robust sampling** (5.3).
-5. **Levels, clipping and normalisation** (5.4). Regression expectations: es35v and dvsc
+5. **Levels, clipping and normalization** (5.4). Regression expectations: es35v and dvsc
    flagged as setup retained and white clipped; snellld as low gain, not clipped.
 6. **Resolution** (5.5).
 7. **Y/C separation and classifier** (5.6).
@@ -693,7 +693,7 @@ Local references (`/wintmp/analog_video/tp_compare/ref/`):
 
 Web sources:
 
-- SMPTE RP 187 (apertures, picture centre, blanking): https://pub.smpte.org/latest/rp187/rp0187-1995.PDF
+- SMPTE RP 187 (apertures, picture center, blanking): https://pub.smpte.org/latest/rp187/rp0187-1995.PDF
 - SMPTE 170M (levels and timing tolerances): https://pub.smpte.org/pub/st170/st0170-2004_stable2010.pdf
 - 480-line conventions and field dominance: https://lurkertech.com/lg/video-systems/ and https://lurkertech.com/lg/fields/
 - Tektronix NTSC measurements (multiburst reference, K-factor): https://wiki.millersville.edu/download/attachments/37946381/NTSC+Measurements.pdf
@@ -701,7 +701,7 @@ Web sources:
 - TV lines and MHz: https://www.tvtechnology.com/miscellaneous/horizontal-resolution-pixels-or-lines and https://en.wikipedia.org/wiki/Television_lines
 - Imatest on MTF and chart detection: https://www.imatest.com/docs/sharpness/ and https://docs.imatest.com/docs/sfrplus_instructions
 - Enthusiast sentiment, levels and clipping: https://www.digitalfaq.com/forum/video-capture/10658-luminance-clipping-capture.html and https://www.digitalfaq.com/forum/video-capture/9190-comparing-capture-cards.html
-- Enthusiast sentiment, comb filters, dot crawl and rainbows: https://www.digitalfaq.com/forum/video-capture/12144-vcr-composite-output-print.html , https://www.digitalfaq.com/forum/video-capture/7947-testing-laserdisc-equipment-print.html and https://doom9.org/capture/chroma_artefacts.html
+- Enthusiast sentiment, comb filters, dot crawl and rainbows: https://www.digitalfaq.com/forum/video-capture/12144-vcr-composite-output-print.html , https://www.digitalfaq.com/forum/video-capture/7947-testing-laserdisc-equipment-print.html and https://doom9.org/capture/chroma_artifacts.html
 - Software composite decoders (ld-decode / vhs-decode chroma decoders): https://github.com/oyvindln/vhs-decode/wiki/CVBS-Composite-Decode
 
 Not verified from a primary source: formal limits for Y/C delay and K-factor (EIA-250-C

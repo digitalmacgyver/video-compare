@@ -58,7 +58,7 @@ def test_extract_frame_yuv422p10le_720x486(tmp_dir):
 
 
 def test_pad_to_486_centers_when_no_chart_found():
-    # A frame with no chart in it cannot be located; it is centred.
+    # A frame with no chart in it cannot be located; it is centered.
     Y_in = np.full((480, 720), 200, dtype=np.uint16)
     U_in = np.full((480, 360), 512, dtype=np.uint16)
     V_in = np.full((480, 360), 512, dtype=np.uint16)
@@ -66,10 +66,10 @@ def test_pad_to_486_centers_when_no_chart_found():
     assert Y.shape == (486, 720)
     assert offsets == {"top": 3, "bottom": 3, "left": 0, "right": 0,
                        "row_offset": -3}
-    # Top 3 rows are grey-background; rows 3..483 are 200; bottom 3 are grey.
-    assert (Y[:3, :] == tp_chart.GREY_BACKGROUND_Y10).all()
+    # Top 3 rows are gray-background; rows 3..483 are 200; bottom 3 are gray.
+    assert (Y[:3, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
     assert (Y[3:483, :] == 200).all()
-    assert (Y[483:, :] == tp_chart.GREY_BACKGROUND_Y10).all()
+    assert (Y[483:, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
 
 
 def test_extract_pad_720x480_dvd_like(tmp_dir):
@@ -120,7 +120,7 @@ def test_pad_to_486_places_chart_rows_on_chart_rows():
     Yc, _, _, offsets = tp_measure.pad_to_486(Y, U, V)
     assert offsets["row_offset"] == -3 and offsets["top"] == 3
     assert np.array_equal(Yc[3:486], Yi[3:486])
-    # An explicit offset is honoured without locating.
+    # An explicit offset is honored without locating.
     Yc2, _, _, offsets2 = tp_measure.pad_to_486(Y, U, V, row_offset=-3)
     assert np.array_equal(Yc2, Yc) and offsets2 == offsets
 
@@ -182,7 +182,7 @@ def test_measure_shifted_capture_reports_position_and_measures_content(tmp_dir):
     assert raster["lines_lost"] == {"top": 3, "bottom": 0}
     assert raster["lines_off_raster"]["top"] == 3
     assert raster["chart_rows_visible"] == [3, 485]
-    # Content: every colour and grey level reads as on an unshifted chart.
+    # Content: every color and gray level reads as on an unshifted chart.
     assert [c["id"] for c in data["colors"]] == \
         ["yellow", "cyan", "blue", "red", "magenta", "green"]
     for c in data["colors"]:
@@ -257,7 +257,7 @@ def test_measure_survives_heavy_truncation_and_blanking(tmp_dir):
     assert all(abs(c["amplitude_pct"] - 100.0) < 3.0 for c in res["curve"]), \
         [round(c["amplitude_pct"], 1) for c in res["curve"]]
     assert data["radial_wedge"]["n_wedge_pairs_detected"] == 20
-    json.dumps(data, default=float)                 # the whole result serialises
+    json.dumps(data, default=float)                 # the whole result serializes
 
 
 def test_extract_frames_reads_consecutive_frames(tmp_dir):
@@ -274,7 +274,7 @@ def test_extract_frames_reads_consecutive_frames(tmp_dir):
         path,
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for i in range(8):                       # frame i is flat grey 200 + 60 i
+    for i in range(8):                       # frame i is flat gray 200 + 60 i
         Y = np.full((h, 720), 200 + 60 * i, dtype="<u2")
         C = np.full((h, 360), 512, dtype="<u2")
         proc.stdin.write(Y.tobytes() + C.tobytes() + C.tobytes())
@@ -470,7 +470,7 @@ def test_sample_patch_flags_a_window_that_is_not_flat():
     m = tp_measure.sample_patch([(Y, U, V)], yel, wrong)
     assert m["status"] == "contaminated", m
     assert "not uniform" in m["reasons"][0]
-    # A gray step misplaced onto its neighbour likewise (luma differs).
+    # A gray step misplaced onto its neighbor likewise (luma differs).
     g2 = next(r for r in tp_chart.GRAY_REGIONS if r["id"] == "G2")
     m = tp_measure.sample_patch([(Y, U, V)], g2, wrong)
     assert m["status"] == "contaminated"
@@ -919,7 +919,7 @@ def test_sharpening_rings_on_both_sides_and_a_black_clipper_hides_it():
         np.maximum(sharp, tp_chart.BLACK_Y10), None, None, _IDENT)
     assert clipped["summary"]["black_clipper_present"] is True
     assert clipped["summary"]["wob_undershoot_pct"] < 1.0
-    # the grid lines sit on grey: a clip at black does not hide their ringing
+    # the grid lines sit on gray: a clip at black does not hide their ringing
     assert clipped["grid_lines"]["ringing_after_pct"] > 4.0
 
 
@@ -959,20 +959,20 @@ def test_grid_segments_outside_the_picture_are_left_out():
     few = tp_measure.measure_pulse_response(Y, None, None, _IDENT, raster(100, 345))
     assert few["grid_lines"]["status"] == "not_measured"
     assert "ringing_pct" not in few["grid_lines"]
-    assert few["summary"]["ringing_source"] == "pulse_on_grey"
+    assert few["summary"]["ringing_source"] == "pulse_on_gray"
     assert few["summary"]["ringing_pct"] == few["summary"]["wog_ringing_pct"]
 
 
-def test_ringing_grid_segments_have_plain_grey_either_side():
+def test_ringing_grid_segments_have_plain_gray_either_side():
     Y = _ideal_luma()
-    grey = float(np.median(Y))
+    gray = float(np.median(Y))
     for k, y0, y1 in tp_chart.RINGING_GRID_SEGMENTS:
         cx = int(round(tp_chart.grid_x(k)))
         band = Y[y0:y1 + 1]
         reach = tp_measure.RING_HALF_PX + 9        # the samples the measure reads
         for side in (band[:, cx - reach:cx - 4], band[:, cx + 5:cx + reach + 1]):
-            assert np.abs(side - grey).max() < 2.0, (k, y0, y1)
-        assert band[:, cx].max() < grey - 300.0, (k, y0, y1)
+            assert np.abs(side - gray).max() < 2.0, (k, y0, y1)
+        assert band[:, cx].max() < gray - 300.0, (k, y0, y1)
 
 
 TESTS_TMPDIR = [
@@ -996,7 +996,7 @@ TESTS_NO_TMPDIR = [
     test_ringing_after_the_line_is_told_from_ringing_before_it,
     test_a_trail_is_reported_apart_from_ringing,
     test_grid_segments_outside_the_picture_are_left_out,
-    test_ringing_grid_segments_have_plain_grey_either_side,
+    test_ringing_grid_segments_have_plain_gray_either_side,
     test_pad_to_486_centers_when_no_chart_found,
     test_pad_to_486_places_chart_rows_on_chart_rows,
     test_landmark_cross_check_flags_disagreement,

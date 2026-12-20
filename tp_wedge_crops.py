@@ -92,7 +92,7 @@ def build(capture_path: str, json_path: str,
     if x1 <= x0 or y1 <= y0:
         return np.zeros((10, 10, 3), dtype=np.uint8)
     crop = bgr[y0:y1, x0:x1].copy()
-    # Upscale 4× nearest-neighbour so high-frequency stripes are
+    # Upscale 4× nearest-neighbor so high-frequency stripes are
     # readable in the report.
     import cv2
     h, w = crop.shape[:2]

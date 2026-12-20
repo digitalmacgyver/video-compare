@@ -4,7 +4,7 @@
 
 **Goal:** Build the Stage 1 vertical slice of the SW2 NTSC test-pattern comparison tool: synthesize an ideal frame, register a captured frame against it via grid-intersection fiducials, sample top-left tartan + 4-step gray patches, and produce a per-capture JSON plus a multi-capture HTML comparison report.
 
-**Architecture:** Three new sibling scripts at the `video_compare/` repo root (`tp_synthesize.py`, `tp_measure.py`, `tp_compare.py`) plus a shared constants/helpers module (`tp_chart.py`). Mirrors the existing `quality_metrics.py` → `cross_clip_report.py` pattern. Reuses `common.py` for ffmpeg/probe helpers. The synthesized ideal frame is YUV422p10le, BT.601 limited range, at 720×486; smaller captures are padded with grey. Registration uses 6–8 grid-line intersections on the grey background as fiducials with RANSAC affine fit.
+**Architecture:** Three new sibling scripts at the `video_compare/` repo root (`tp_synthesize.py`, `tp_measure.py`, `tp_compare.py`) plus a shared constants/helpers module (`tp_chart.py`). Mirrors the existing `quality_metrics.py` → `cross_clip_report.py` pattern. Reuses `common.py` for ffmpeg/probe helpers. The synthesized ideal frame is YUV422p10le, BT.601 limited range, at 720×486; smaller captures are padded with gray. Registration uses 6–8 grid-line intersections on the gray background as fiducials with RANSAC affine fit.
 
 **Tech Stack:** Python 3, NumPy, OpenCV (headless), ffmpeg subprocess for I/O, plain-Python test scripts matching the existing `test_cases/test_metrics.py` style.
 
@@ -69,8 +69,8 @@ def test_constants_exist():
     assert tp_chart.BLACK_Y10 == 64
     assert tp_chart.WHITE_Y10 == 940
     assert tp_chart.CHROMA_CENTER == 512
-    # Grey background = 50% IRE in BT.601 limited range = 64 + 0.5*876 = 502
-    assert tp_chart.GREY_BACKGROUND_Y10 == 502
+    # Gray background = 50% IRE in BT.601 limited range = 64 + 0.5*876 = 502
+    assert tp_chart.GRAY_BACKGROUND_Y10 == 502
     # 4-step grays at 20/40/60/80% IRE
     assert tp_chart.GRAY_IDEAL_Y10 == (239.2, 414.4, 589.6, 764.8)
 
@@ -167,8 +167,8 @@ WHITE_Y10 = 940
 CHROMA_CENTER = 512
 Y_RANGE = WHITE_Y10 - BLACK_Y10  # 876
 
-# Grey background level on the SW2 chart: 50% IRE per spec.
-GREY_BACKGROUND_Y10 = 502  # 64 + 0.5 * 876 = 502.0, rounded to 10-bit code
+# Gray background level on the SW2 chart: 50% IRE per spec.
+GRAY_BACKGROUND_Y10 = 502  # 64 + 0.5 * 876 = 502.0, rounded to 10-bit code
 
 # 4-step grayscale below the tartan: 20%, 40%, 60%, 80% IRE.
 GRAY_IDEAL_Y10: Tuple[float, float, float, float] = (
@@ -413,14 +413,14 @@ GRAY_REGIONS = _build_gray_regions()
 # REGISTRATION LANDMARK CATALOG
 # =====================================================================
 #
-# Black grid intersections on grey background. Avoid the tartan/gray strip
+# Black grid intersections on gray background. Avoid the tartan/gray strip
 # (top-left 120x108 region), the chart border, and the burst columns.
 # 12x9 main grid implies intersections at multiples of 60 (x) and 54 (y).
 # We bias coverage to give a stable affine fit (anchors in upper, middle,
 # and lower thirds; columns spread across the picture).
 
 _LANDMARK_GRID = [
-    # (id, ideal_x, ideal_y) -- chosen on flat grey background, away from
+    # (id, ideal_x, ideal_y) -- chosen on flat gray background, away from
     # tartan/gray (x>=180 in upper rows) and burst regions (mid-x avoided).
     ("L1", 180,  54),
     ("L2", 300,  54),
@@ -453,7 +453,7 @@ git commit -m "feat(sw2): tp_chart region table and grid-landmark catalog"
 
 ---
 
-## Task 3: `tp_synthesize.py` — Base frame (grey + grid)
+## Task 3: `tp_synthesize.py` — Base frame (gray + grid)
 
 **Files:**
 - Create: `tp_synthesize.py`
@@ -483,20 +483,20 @@ def test_synthesize_shapes():
     assert Y.dtype == np.uint16
 
 
-def test_synthesize_grey_background_dominates():
+def test_synthesize_gray_background_dominates():
     Y, U, V = tp_synthesize.synthesize(720, 486)
-    # Most pixels (>= 50%) should be grey-background; we overlay tartan,
+    # Most pixels (>= 50%) should be gray-background; we overlay tartan,
     # gray strip, and grid lines on top.
-    grey_count = int((Y == tp_chart.GREY_BACKGROUND_Y10).sum())
-    assert grey_count > Y.size * 0.5, (
-        f"only {grey_count}/{Y.size} pixels at grey level"
+    gray_count = int((Y == tp_chart.GRAY_BACKGROUND_Y10).sum())
+    assert gray_count > Y.size * 0.5, (
+        f"only {gray_count}/{Y.size} pixels at gray level"
     )
 
 
-def test_synthesize_chroma_centred_off_color_regions():
+def test_synthesize_chroma_centered_off_color_regions():
     Y, U, V = tp_synthesize.synthesize(720, 486)
     # In the lower-right quadrant (no tartan/gray/triangle in stage 1),
-    # chroma should be the centre value 512 everywhere except where grid
+    # chroma should be the center value 512 everywhere except where grid
     # lines fall.
     u_mid = U[300:400, 250:300]
     v_mid = V[300:400, 250:300]
@@ -518,8 +518,8 @@ def test_synthesize_grid_intersections_dark():
 
 TESTS = [
     test_synthesize_shapes,
-    test_synthesize_grey_background_dominates,
-    test_synthesize_chroma_centred_off_color_regions,
+    test_synthesize_gray_background_dominates,
+    test_synthesize_chroma_centered_off_color_regions,
     test_synthesize_grid_intersections_dark,
 ]
 
@@ -549,7 +549,7 @@ Run: `python test_cases/test_tp_synthesize.py`
 
 Expected: `ModuleNotFoundError: No module named 'tp_synthesize'`.
 
-- [ ] **Step 3: Implement the base synthesizer (grey + grid)**
+- [ ] **Step 3: Implement the base synthesizer (gray + grid)**
 
 Create `tp_synthesize.py`:
 
@@ -557,7 +557,7 @@ Create `tp_synthesize.py`:
 #!/usr/bin/env python3
 """Synthesize the ideal SW2 NTSC test pattern frame at 720x486.
 
-Stage 1 scope: grey background, black main grid, top-left tartan (4x2),
+Stage 1 scope: gray background, black main grid, top-left tartan (4x2),
 4-step gray strip below it, and a placeholder boundary-triangle cell.
 
 Library entry point:
@@ -578,13 +578,13 @@ import tp_chart
 _GRID_COL_PX = 60
 _GRID_ROW_PX = 54
 # Black grid line width: 168 ns at 13.5 MHz ~= 2.27 samples. Use 3 px so
-# the line is centred on integer-coord landmarks (an even width would
+# the line is centered on integer-coord landmarks (an even width would
 # straddle a sub-pixel boundary and bake a 0.5 px offset into detection).
 _GRID_LINE_W = 3
 
 
-def _make_grey_planes(width: int, height: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    Y = np.full((height, width), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+def _make_gray_planes(width: int, height: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    Y = np.full((height, width), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     U = np.full((height, width // 2), tp_chart.CHROMA_CENTER, dtype=np.uint16)
     V = np.full((height, width // 2), tp_chart.CHROMA_CENTER, dtype=np.uint16)
     return Y, U, V
@@ -594,7 +594,7 @@ def _draw_grid(Y: np.ndarray) -> None:
     """Overlay the black main grid on the Y plane in place.
 
     With _GRID_LINE_W=3 (odd) and half=1, each line spans [center-1, center+2),
-    i.e. 3 columns/rows centred exactly on the integer landmark coordinate.
+    i.e. 3 columns/rows centered exactly on the integer landmark coordinate.
     """
     h, w = Y.shape
     half = _GRID_LINE_W // 2  # 1 for width 3
@@ -614,7 +614,7 @@ def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndar
     """Build the ideal SW2 frame as (Y, U, V) uint16 planes (yuv422p10le)."""
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     # Tartan + gray + boundary triangle added in subsequent tasks.
     return Y, U, V
@@ -632,7 +632,7 @@ Expected: all 4 tests pass.
 
 ```bash
 git add tp_synthesize.py test_cases/test_tp_synthesize.py
-git commit -m "feat(sw2): tp_synthesize base frame (grey + grid)"
+git commit -m "feat(sw2): tp_synthesize base frame (gray + grid)"
 ```
 
 ---
@@ -653,7 +653,7 @@ def test_synthesize_tartan_centers():
     for r in tp_chart.TARTAN_REGIONS:
         x, y, w, h = r["ideal_box"]
         cx, cy = x + w // 2, y + h // 2
-        # Sample a 3x3 patch at the box centre to avoid grid edges.
+        # Sample a 3x3 patch at the box center to avoid grid edges.
         y_sample = float(Y[cy - 1:cy + 2, cx - 1:cx + 2].mean())
         u_sample = float(U[cy - 1:cy + 2, cx // 2 - 1:cx // 2 + 2].mean())
         v_sample = float(V[cy - 1:cy + 2, cx // 2 - 1:cx // 2 + 2].mean())
@@ -674,7 +674,7 @@ Add `test_synthesize_tartan_centers` to the `TESTS` list.
 
 Run: `python test_cases/test_tp_synthesize.py`
 
-Expected: `test_synthesize_tartan_centers` fails because the tartan region centers still show grey-background Y10=502 instead of the per-color expected values.
+Expected: `test_synthesize_tartan_centers` fails because the tartan region centers still show gray-background Y10=502 instead of the per-color expected values.
 
 - [ ] **Step 3: Implement tartan rendering**
 
@@ -711,7 +711,7 @@ Then update `synthesize` to call `_draw_tartan` after `_draw_grid`:
 def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     _draw_tartan(Y, U, V)
     return Y, U, V
@@ -766,7 +766,7 @@ Add `test_synthesize_gray_strip_centers` to `TESTS`.
 
 Run: `python test_cases/test_tp_synthesize.py`
 
-Expected: `test_synthesize_gray_strip_centers` fails (centers are still grey-background, not the per-step values).
+Expected: `test_synthesize_gray_strip_centers` fails (centers are still gray-background, not the per-step values).
 
 - [ ] **Step 3: Implement gray strip rendering**
 
@@ -785,7 +785,7 @@ Update `synthesize`:
 def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     _draw_tartan(Y, U, V)
     _draw_gray_strip(Y, U, V)
@@ -861,8 +861,8 @@ import shutil
 
 TESTS_NO_TMPDIR = [
     test_synthesize_shapes,
-    test_synthesize_grey_background_dominates,
-    test_synthesize_chroma_centred_off_color_regions,
+    test_synthesize_gray_background_dominates,
+    test_synthesize_chroma_centered_off_color_regions,
     test_synthesize_grid_intersections_dark,
     test_synthesize_tartan_centers,
     test_synthesize_gray_strip_centers,
@@ -937,7 +937,7 @@ def _draw_boundary_triangle_upper_left(Y: np.ndarray) -> None:
 def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     _draw_tartan(Y, U, V)
     _draw_gray_strip(Y, U, V)
@@ -1062,7 +1062,7 @@ def test_detect_landmark_on_synthesized_ideal():
 
 def test_detect_landmark_off_grid_returns_none():
     Y, _, _ = tp_synthesize.synthesize(720, 486)
-    # Look in a flat-grey region: cell centre at (270, 189) -- 30 px from
+    # Look in a flat-gray region: cell center at (270, 189) -- 30 px from
     # the nearest grid line at x=240/300 and 27 px from y=162/216, well
     # outside any 24-px search window.
     result = tp_register.detect_landmark(Y, 270, 189, 24)
@@ -1122,11 +1122,11 @@ def detect_landmark(
     ideal_y: int,
     search_window_px: int,
 ) -> Optional[Tuple[float, float, float]]:
-    """Find a grid-intersection (a black '+' on grey) inside a search window.
+    """Find a grid-intersection (a black '+' on gray) inside a search window.
 
     Approach:
-      1. Crop a square search window centred on (ideal_x, ideal_y).
-      2. Threshold dark pixels (Y10 < 0.3 * GREY_BACKGROUND_Y10 ~= 150).
+      1. Crop a square search window centered on (ideal_x, ideal_y).
+      2. Threshold dark pixels (Y10 < 0.3 * GRAY_BACKGROUND_Y10 ~= 150).
       3. Verify the dark cluster contains both a horizontal and a vertical
          line component (a single isolated blob is rejected).
       4. Compute the dark-weighted centroid for sub-pixel position.
@@ -1145,7 +1145,7 @@ def detect_landmark(
     if win.size == 0:
         return None
 
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10  # ~150
+    threshold = 0.3 * tp_chart.GRAY_BACKGROUND_Y10  # ~150
     dark_mask = win < threshold
     dark_count = int(dark_mask.sum())
     if dark_count < 4:
@@ -1159,8 +1159,8 @@ def detect_landmark(
     if cols_with_dark < 3 or rows_with_dark < 3:
         return None
 
-    # Weighted centroid: weight = (grey - Y10), clipped non-negative.
-    weight = np.clip(tp_chart.GREY_BACKGROUND_Y10 - win, 0.0, None) * dark_mask
+    # Weighted centroid: weight = (gray - Y10), clipped non-negative.
+    weight = np.clip(tp_chart.GRAY_BACKGROUND_Y10 - win, 0.0, None) * dark_mask
     total = float(weight.sum())
     if total <= 0.0:
         return None
@@ -1367,8 +1367,8 @@ def test_register_recovers_translation():
 
 
 def test_register_quality_flag_failure_when_no_landmarks_detect():
-    # All-grey frame: no grid -> no detections.
-    Y = np.full((486, 720), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+    # All-gray frame: no grid -> no detections.
+    Y = np.full((486, 720), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     result = tp_register.register(Y)
     assert result["quality_flag"] == "failed"
     assert result["affine_matrix"] is None
@@ -1524,17 +1524,17 @@ def test_extract_frame_yuv422p10le_720x486(tmp_dir):
     assert abs(int(Y[cy, cx]) - yel["expected"]["y10"]) < 5
 
 
-def test_pad_to_486_centers_grey():
+def test_pad_to_486_centers_gray():
     Y_in = np.full((480, 720), 200, dtype=np.uint16)
     U_in = np.full((480, 360), 512, dtype=np.uint16)
     V_in = np.full((480, 360), 512, dtype=np.uint16)
     Y, U, V, offsets = tp_measure.pad_to_486(Y_in, U_in, V_in)
     assert Y.shape == (486, 720)
     assert offsets == {"top": 3, "bottom": 3, "left": 0, "right": 0}
-    # Top 3 rows are grey-background; rows 3..483 are 200; bottom 3 are grey.
-    assert (Y[:3, :] == tp_chart.GREY_BACKGROUND_Y10).all()
+    # Top 3 rows are gray-background; rows 3..483 are 200; bottom 3 are gray.
+    assert (Y[:3, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
     assert (Y[3:483, :] == 200).all()
-    assert (Y[483:, :] == tp_chart.GREY_BACKGROUND_Y10).all()
+    assert (Y[483:, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
 
 
 def test_extract_pad_720x480_dvd_like(tmp_dir):
@@ -1573,7 +1573,7 @@ TESTS_TMPDIR = [
     test_extract_pad_720x480_dvd_like,
 ]
 TESTS_NO_TMPDIR = [
-    test_pad_to_486_centers_grey,
+    test_pad_to_486_centers_gray,
 ]
 
 
@@ -1710,7 +1710,7 @@ def extract_frame(
 def pad_to_486(
     Y: np.ndarray, U: np.ndarray, V: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, int]]:
-    """Pad Y/U/V planes up to height=486 with grey-background. No horizontal
+    """Pad Y/U/V planes up to height=486 with gray-background. No horizontal
     padding (NTSC active is always 720 wide; mismatches raise).
     """
     height = Y.shape[0]
@@ -1722,17 +1722,17 @@ def pad_to_486(
     delta = 486 - height
     top = delta // 2
     bottom = delta - top
-    grey_y = tp_chart.GREY_BACKGROUND_Y10
-    grey_c = tp_chart.CHROMA_CENTER
+    gray_y = tp_chart.GRAY_BACKGROUND_Y10
+    gray_c = tp_chart.CHROMA_CENTER
 
     def _pad(plane, c_w, fill):
         new = np.full((486, c_w), fill, dtype=plane.dtype)
         new[top:top + height, :] = plane
         return new
 
-    Y_padded = _pad(Y, width, grey_y)
-    U_padded = _pad(U, width // 2, grey_c)
-    V_padded = _pad(V, width // 2, grey_c)
+    Y_padded = _pad(Y, width, gray_y)
+    U_padded = _pad(U, width // 2, gray_c)
+    V_padded = _pad(V, width // 2, gray_c)
     return Y_padded, U_padded, V_padded, {
         "top": top, "bottom": bottom, "left": 0, "right": 0
     }
@@ -1814,7 +1814,7 @@ def sample_region(
     Y: np.ndarray, U: np.ndarray, V: np.ndarray,
     region: Dict[str, Any], affine: np.ndarray,
 ) -> Dict[str, Any]:
-    """Sample the centre window of `region` from a registered capture.
+    """Sample the center window of `region` from a registered capture.
 
     `affine` maps ideal coords -> capture coords (2x3, applied as
     [a, b, tx; c, d, ty]).
@@ -2709,7 +2709,7 @@ mkdir -p tp_smoke_outputs
 python tp_synthesize.py --raster 720x486 --output tp_smoke_outputs/ideal.png
 ```
 
-Expected: file exists, opens to a 720x486 image showing grey background, black grid, the top-left tartan + gray strip + boundary triangle.
+Expected: file exists, opens to a 720x486 image showing gray background, black grid, the top-left tartan + gray strip + boundary triangle.
 
 - [ ] **Step 3: Run tp_measure on the DVD-rip sample**
 
@@ -2777,15 +2777,15 @@ If nothing needs to be added, do not create an empty commit.
 
 - Architecture (3 sibling scripts + tp_chart.py): Tasks 1–16 ✓
 - Resolution handling (pad 720×480 to 720×486): Task 10 ✓
-- Reference values (BT.601 limited range, gray ideals, grey background): Task 1 ✓
+- Reference values (BT.601 limited range, gray ideals, gray background): Task 1 ✓
 - Region table + landmark catalog: Task 2 ✓
-- Synthesizer scope (grey + grid + tartan + grays + boundary triangle): Tasks 3–6 ✓
+- Synthesizer scope (gray + grid + tartan + grays + boundary triangle): Tasks 3–6 ✓
 - Registration (grid-line intersections, RANSAC affine, quality flag): Tasks 7–9 ✓
 - tp_measure pipeline + JSON shape: Tasks 10–12 ✓
 - Comparison HTML (3 sections + linearity plot): Tasks 13–16 ✓
 - Testing (synthetic + end-to-end): Tasks 1–16 plus smoke in Task 17 ✓
 - Stages 2/3 are explicitly out of scope per the spec. ✓
-- Open issues (residual thresholds, NTSC triangle polarity, ranking semantics, frame-selection policy, grey-level offset, patch-size calibration): all left to follow-up; placeholder values are clearly noted in code comments.
+- Open issues (residual thresholds, NTSC triangle polarity, ranking semantics, frame-selection policy, gray-level offset, patch-size calibration): all left to follow-up; placeholder values are clearly noted in code comments.
 
 **Type / signature consistency:**
 - `synthesize(width, height) -> (Y, U, V)` — used the same way in tp_synthesize, tp_measure (`_ideal_for_md5`), and tests.

@@ -189,7 +189,7 @@ def test_not_a_chart_fails():
     noise = rng.integers(64, 940, size=(486, 720)).astype(np.uint16)
     r = tp_locate.locate(noise)
     assert r["quality_flag"] == "failed", r["checks"]
-    # Colour bars-like stripes: structure, but not this chart.
+    # Color bars-like stripes: structure, but not this chart.
     bars = np.repeat(np.linspace(940, 64, 8).astype(np.uint16), 90)[None, :]
     r = tp_locate.locate(np.repeat(bars, 486, axis=0))
     assert r["quality_flag"] == "failed", r["checks"]
@@ -204,7 +204,7 @@ def test_to_canvas_reindexes_rows():
     assert np.array_equal(Yc[5:485], Yi[5:485])
     assert np.array_equal(Uc[5:485], Ui[5:485])
     # Absent rows are neutral, never read as picture.
-    assert (Yc[:5] == tp_chart.GREY_BACKGROUND_Y10).all()
+    assert (Yc[:5] == tp_chart.GRAY_BACKGROUND_Y10).all()
     assert (Uc[485] == tp_chart.CHROMA_CENTER).all()
 
 

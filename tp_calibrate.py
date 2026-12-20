@@ -16,7 +16,7 @@ CLI:
     python tp_calibrate.py capture.mov --targets YEL,CYN,G1 --output calib.json
 
 Interaction:
-    mouse wheel : zoom in / out, centred on the pointer
+    mouse wheel : zoom in / out, centered on the pointer
     left click  : record current pixel (label-mode) or print it (free-form)
     'r'         : reset view to fit the whole frame
     'n'         : skip the current target (label-mode only)

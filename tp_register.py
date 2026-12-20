@@ -10,18 +10,18 @@ import tp_chart
 
 
 def _grid_intersection_impl(Y, ideal_x, ideal_y, search_window_px):
-    """Find a grid-intersection (a black '+' on grey) inside a search window.
+    """Find a grid-intersection (a black '+' on gray) inside a search window.
 
     Approach:
-      1. Crop a square search window centred on (ideal_x, ideal_y).
-      2. Threshold dark pixels (Y10 < 0.3 * GREY_BACKGROUND_Y10 ~= 150).
+      1. Crop a square search window centered on (ideal_x, ideal_y).
+      2. Threshold dark pixels (Y10 < 0.3 * GRAY_BACKGROUND_Y10 ~= 150).
       3. Project the dark mask onto each axis; rows/columns whose dark
          count is above the median are treated as the cross's arm spikes.
          Reject the window if there are no spike rows or no spike columns
          (no cross structure).
       4. Compute the centroid of the spike columns and spike rows to
          recover the intersection coordinate. This is robust to the cross
-         being off-centre in the search window — a 2D-mass centroid would
+         being off-center in the search window — a 2D-mass centroid would
          bias toward the window middle.
 
     Returns (x, y, confidence) in capture-image coords, or None when no
@@ -41,7 +41,7 @@ def _grid_intersection_impl(Y, ideal_x, ideal_y, search_window_px):
     if win.size == 0:
         return None
 
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
+    threshold = 0.3 * tp_chart.GRAY_BACKGROUND_Y10
     dark_mask = win < threshold
     dark_count = int(dark_mask.sum())
     if dark_count < 4:
@@ -90,7 +90,7 @@ def _detect_boundary_triangle(Y, fid):
     Algorithm:
       1. Crop a narrow vertical band (ideal_back_y +/- 4 rows) x full
          horizontal window centered on ideal_back_midpoint.
-      2. Threshold dark pixels: Y10 < 0.3 * GREY_BACKGROUND_Y10.
+      2. Threshold dark pixels: Y10 < 0.3 * GRAY_BACKGROUND_Y10.
       3. Reject rows with fewer than BASE_HALF - 2 dark pixels (grid lines
          give ~3 px; the triangle back edge gives ~20 px).
       4. Find the back edge row based on orientation:
@@ -133,16 +133,16 @@ def _detect_boundary_triangle(Y, fid):
     if band.size == 0:
         return None
 
-    # "Ink" is what the arrow is drawn in: black on the grey background
+    # "Ink" is what the arrow is drawn in: black on the gray background
     # (standard chart) or white inside a black box (DVD variant).
-    # Thresholds are relative to the frame's own grey and black, so a
+    # Thresholds are relative to the frame's own gray and black, so a
     # capture with a level error (setup retained, low gain) is treated
     # like any other. Without levels, the nominal ones are used.
-    grey, black = fid.get("levels", (float(tp_chart.GREY_BACKGROUND_Y10),
+    gray, black = fid.get("levels", (float(tp_chart.GRAY_BACKGROUND_Y10),
                                      float(tp_chart.BLACK_Y10)))
-    threshold = black + 0.2 * (grey - black)
+    threshold = black + 0.2 * (gray - black)
     if fid.get("polarity", "dark") == "light":
-        light_threshold = grey + 0.5 * (grey - black)
+        light_threshold = gray + 0.5 * (gray - black)
 
         def _ink(a):
             return np.maximum(0.0, a - light_threshold)
@@ -372,7 +372,7 @@ def _fit_axis_aligned_ellipse(xs, ys):
     """Least-squares axis-aligned ellipse through points. Returns
     (cx, cy, a, b) with a the horizontal and b the vertical semi-axis,
     or None when the points do not describe an ellipse."""
-    # Centre the data first so the normal equations are well conditioned.
+    # Center the data first so the normal equations are well conditioned.
     mx, my = float(xs.mean()), float(ys.mean())
     x = xs - mx
     y = ys - my
@@ -395,8 +395,8 @@ def _detect_black_circle(Y, fid):
     The ring is logically round and therefore an ellipse in the raster
     (horizontal semi-axis = vertical x 11/10). Its position is known from
     the placement, so it is found by searching along rays: for each
-    direction from the centre, the luma profile across the expected ring
-    position is searched for an isolated dark dip, whose sub-pixel centre
+    direction from the center, the luma profile across the expected ring
+    position is searched for an isolated dark dip, whose sub-pixel center
     is one point on the ring. Directions where the ring meets the chart's
     top and bottom border, is covered by another feature, or is crossed
     by a grid line give no clean dip and are skipped. An axis-aligned
@@ -414,11 +414,11 @@ def _detect_black_circle(Y, fid):
     band = float(fid["search_band_px"])
 
     yf = Y.astype(np.float32)
-    grey = float(np.median(yf))
+    gray = float(np.median(yf))
     black = float(np.percentile(yf, 1.0))
-    if grey - black < 60:
+    if gray - black < 60:
         return None
-    dark = np.clip((grey - yf) / (grey - black), 0.0, 1.0)
+    dark = np.clip((gray - yf) / (gray - black), 0.0, 1.0)
 
     n_angles = 720
     theta = (np.arange(n_angles) + 0.5) * (2.0 * np.pi / n_angles)
@@ -680,11 +680,11 @@ def detect_geometry(Y, M_initial, variant="standard"):
     h, w = Y.shape
     fiducials = {"triangles": {}, "cross": None, "circle": None}
     yf = Y.astype(np.float32)
-    grey = float(np.median(yf))
+    gray = float(np.median(yf))
     black = float(np.percentile(yf, 1.0))
-    if grey - black < 60:      # not a chart; fall back to nominal levels
-        grey, black = float(tp_chart.GREY_BACKGROUND_Y10), float(tp_chart.BLACK_Y10)
-    levels = (grey, black)
+    if gray - black < 60:      # not a chart; fall back to nominal levels
+        gray, black = float(tp_chart.GRAY_BACKGROUND_Y10), float(tp_chart.BLACK_Y10)
+    levels = (gray, black)
 
     # Triangles -- shift ideal_back_midpoint and ideal_apex through M_initial
     # so the detector searches the right capture-coord region. Keep the chart-

@@ -26,7 +26,7 @@ _TOOL_VERSION = "tp_measure 0.2"
 # physical units (resolution, levels, yc_separation, chroma_resolution,
 # vertical_resolution). Files without it predate the re-design and must
 # be re-measured.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _probe_stream(capture_path: str) -> Tuple[str, str]:
@@ -122,13 +122,13 @@ def pad_to_486(
     row_offset: Optional[int] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, Dict[str, int]]:
     """Place a capture on the 486-line chart canvas: chart row r becomes
-    row r. Rows the capture does not contain are filled with the grey
+    row r. Rows the capture does not contain are filled with the gray
     background. No horizontal padding (NTSC active is always 720 wide;
     mismatches raise).
 
     row_offset is the capture row of chart row 0, as found by
     tp_locate.locate(); when omitted the frame is located here. If the
-    chart cannot be found the frame is centred, as a last resort.
+    chart cannot be found the frame is centered, as a last resort.
     """
     import tp_locate
     height = Y.shape[0]
@@ -276,7 +276,7 @@ def _region_box(region: Dict[str, Any]):
 
 
 def all_region_validity(affine, raster) -> Dict[str, Dict[str, Any]]:
-    """Validity of every catalogued measurement region, by id."""
+    """Validity of every cataloged measurement region, by id."""
     out: Dict[str, Dict[str, Any]] = {}
     groups = (
         tp_chart.TARTAN_REGIONS, tp_chart.TARTAN_REGIONS_RIGHT,
@@ -297,7 +297,7 @@ def all_region_validity(affine, raster) -> Dict[str, Dict[str, Any]]:
 
 
 def worst_validity(validity: Dict[str, Dict[str, Any]], ids) -> Dict[str, Any]:
-    """Summarise several regions' validity: the worst status, the lowest
+    """Summarize several regions' validity: the worst status, the lowest
     coverage and the union of reasons."""
     order = {"ok": 0, "partial": 1, "out_of_frame": 2}
     status, coverage, reasons = "ok", 1.0, []
@@ -315,24 +315,24 @@ def worst_validity(validity: Dict[str, Dict[str, Any]], ids) -> Dict[str, Any]:
 
 
 # =====================================================================
-# Level patches (tartan colours and gray steps)
+# Level patches (tartan colors and gray steps)
 # =====================================================================
 #
 # Each patch is flat, so the measurement is simple; what matters is that
-# it cannot be quietly wrong. The window is the catalogued inset of the
+# it cannot be quietly wrong. The window is the cataloged inset of the
 # patch, clipped to the usable picture. The value is the interquartile
 # mean (immune to a quarter of the window being something else), averaged
 # over several frames. Self-checks then decide whether to trust it:
 #
 #   uniformity  the window must be one flat population
-#   agreement   the chart carries every colour and grey level two or
+#   agreement   the chart carries every color and gray level two or
 #               three times (left and right sets); they must agree
 
 NONUNIFORM_Y_CODES = 16.0     # a pixel this far from the median is "other"
 NONUNIFORM_C_CODES = 24.0
 MAX_NONUNIFORM_Y = 0.25       # more than this fraction of "other": not flat
 MAX_NONUNIFORM_C = 0.40
-PATCH_AGREE_Y = 12.0          # codes between patches of the same colour
+PATCH_AGREE_Y = 12.0          # codes between patches of the same color
 PATCH_AGREE_C = 16.0
 N_LEVEL_FRAMES = 5
 
@@ -468,7 +468,7 @@ def _gray_entry(patch: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _combine_patches(patches: list, gray: bool) -> Dict[str, Any]:
-    """One result for a colour (or grey level) from all its patches.
+    """One result for a color (or gray level) from all its patches.
 
     Fully visible patches are preferred to partial ones. When the
     patches used disagree by more than noise the result is flagged
@@ -522,7 +522,7 @@ def _combine_patches(patches: list, gray: bool) -> Dict[str, Any]:
 
 
 def combine_colors(patches: list) -> list:
-    """Group sampled tartan patches (both sets) by colour."""
+    """Group sampled tartan patches (both sets) by color."""
     out = []
     names = []
     for p in patches:
@@ -650,7 +650,7 @@ def _rgb_norm_to_yuv10(r, g, b, kr_kb):
 
 
 def _convert_matrix(yuv10, src, dst):
-    """What a (mis)applied src->dst colour-matrix conversion does to a code
+    """What a (mis)applied src->dst color-matrix conversion does to a code
     triple: decode with `src` coefficients, re-encode with `dst`."""
     return _rgb_norm_to_yuv10(*_yuv10_to_rgb_norm(*yuv10, src), dst)
 
@@ -658,9 +658,9 @@ def _convert_matrix(yuv10, src, dst):
 def _fit_levels(pred_colors, meas_colors, gray_pairs):
     """Best luma gain+offset and complex chroma gain mapping `pred` -> `meas`.
 
-    Luma uses the gray steps plus the colour patches; chroma uses the colour
+    Luma uses the gray steps plus the color patches; chroma uses the color
     patches only. Returns the fit plus the combined YUV RMS residual over the
-    colour patches (10-bit codes)."""
+    color patches (10-bit codes)."""
     xs = np.array([p[0] for p in gray_pairs] + [p[0] for p in pred_colors])
     ys = np.array([p[1] for p in gray_pairs] + [m[0] for m in meas_colors])
     slope, intercept = np.polyfit(xs, ys, 1)
@@ -691,7 +691,7 @@ def _db(ratio):
 def diagnose_levels(tartan: list, grays: list) -> Dict[str, Any]:
     """Explain level errors from the tartan + gray patches.
 
-    Fits luma gain/offset (gray steps + colour patches) and a complex chroma
+    Fits luma gain/offset (gray steps + color patches) and a complex chroma
     gain (saturation + hue rotation), then scores competing explanations:
 
       matrix  - Rec.601 (correct) vs a 601->709 conversion vs a 709->601
@@ -1077,11 +1077,11 @@ _RING_TAPS = 8
 _RING_MARGIN_PX = RING_BACKGROUND_PX[1] + 3   # profile needed either side
 
 
-def _aligned_profile(profile: np.ndarray, centre: float, half: int) -> np.ndarray:
-    """`profile` at centre-half .. centre+half in whole-pixel steps
+def _aligned_profile(profile: np.ndarray, center: float, half: int) -> np.ndarray:
+    """`profile` at center-half .. center+half in whole-pixel steps
     (windowed-sinc interpolation), so that lines sitting at different
     sub-pixel positions can be pooled sample for sample."""
-    x = centre + np.arange(-half, half + 1, dtype=np.float64)
+    x = center + np.arange(-half, half + 1, dtype=np.float64)
     i0 = np.floor(x).astype(int)
     t = x - i0
     out = np.zeros_like(x)
@@ -1095,7 +1095,7 @@ def _aligned_profile(profile: np.ndarray, centre: float, half: int) -> np.ndarra
 
 def ringing_from_profile(pct: np.ndarray) -> Dict[str, Any]:
     """Ringing and trail from a line profile in percent of the line's own
-    height (100 at its centre, 0 = background), centred and RING_HALF_PX
+    height (100 at its center, 0 = background), centered and RING_HALF_PX
     either side."""
     h = (len(pct) - 1) // 2
     d = np.arange(-h, h + 1)
@@ -1114,14 +1114,14 @@ def ringing_from_profile(pct: np.ndarray) -> Dict[str, Any]:
             "trail_before_pct": trail(-1), "trail_after_pct": trail(+1)}
 
 
-def line_transient(profile: np.ndarray, x0: float, centre_guess: float,
+def line_transient(profile: np.ndarray, x0: float, center_guess: float,
                    polarity: int) -> Optional[Dict[str, Any]]:
-    """Profile of one 2T line, aligned on its own centre and in percent
+    """Profile of one 2T line, aligned on its own center and in percent
     of its own height. `profile` is the luma across the line (rows
     averaged), `x0` the canvas x of its first sample. None when the line
     is not there or too close to the end of the profile."""
     n = len(profile)
-    c0 = int(round(centre_guess - x0))
+    c0 = int(round(center_guess - x0))
     if c0 - _RING_MARGIN_PX < 0 or c0 + _RING_MARGIN_PX >= n:
         return None
     b0, b1 = RING_BACKGROUND_PX
@@ -1132,8 +1132,8 @@ def line_transient(profile: np.ndarray, x0: float, centre_guess: float,
     k = c0 - 3 + int(np.argmax(near))
     y0, y1, y2 = (polarity * (profile[k + j] - background) for j in (-1, 0, 1))
     denom = y0 - 2.0 * y1 + y2
-    centre = k + (0.5 * (y0 - y2) / denom if denom < 0 else 0.0)
-    aligned = _aligned_profile(np.asarray(profile, dtype=np.float64), centre,
+    center = k + (0.5 * (y0 - y2) / denom if denom < 0 else 0.0)
+    aligned = _aligned_profile(np.asarray(profile, dtype=np.float64), center,
                                RING_HALF_PX) - background
     height = float(aligned[RING_HALF_PX])
     if polarity * height < RING_MIN_HEIGHT:
@@ -1142,7 +1142,7 @@ def line_transient(profile: np.ndarray, x0: float, centre_guess: float,
         return None                       # an edge, not a line on one background
     pct = aligned / height * 100.0
     out = ringing_from_profile(pct)
-    out.update({"centre_x": float(x0 + centre), "background_y10": background,
+    out.update({"center_x": float(x0 + center), "background_y10": background,
                 "height_y10": height, "profile_pct": [round(float(v), 2) for v in pct]})
     return out
 
@@ -1150,10 +1150,10 @@ def line_transient(profile: np.ndarray, x0: float, centre_guess: float,
 def measure_grid_line_ringing(Y, affine, raster=None) -> Dict[str, Any]:
     """Ringing beside the chart's vertical grid lines, pooled.
 
-    Every grid line is a black 2T pulse on grey, the same shape as the
+    Every grid line is a black 2T pulse on gray, the same shape as the
     pulse cells but many times over, and neither side of it can be
     clipped. The segments in tp_chart.RINGING_GRID_SEGMENTS have plain
-    grey either side. Each is aligned on its own centre; the pooled
+    gray either side. Each is aligned on its own center; the pooled
     profile is the median across segments, which rejects noise and any
     segment that is disturbed."""
     ax0, ax1, ay0, ay1 = usable_area(raster)
@@ -1360,7 +1360,7 @@ def measure_radial_wedge(Y, U, V, affine, span=None, scale_x=1.0,
     Reports the finest detail resolved all round, for horizontal detail
     and for vertical detail (TV lines, walking inward from the rim), the
     spoke count found, and the chroma the decoder made out of the star
-    (cross-colour)."""
+    (cross-color)."""
     rw = tp_chart.radial_wedge(variant)
     n_pairs = int(rw["n_wedge_pairs"])
     if not span or span <= 0:
@@ -1384,7 +1384,7 @@ def measure_radial_wedge(Y, U, V, affine, span=None, scale_x=1.0,
     limit_h = _radial_limit(rings, "h", n_pairs)
     limit_v = _radial_limit(rings, "v", n_pairs)
 
-    # Cross-colour: chroma RMS over the star, in the capture's position.
+    # Cross-color: chroma RMS over the star, in the capture's position.
     sx, sy, sw, sh = rw["sample_box"]
     sx_cap, _ = _apply_affine(affine, sx, sy)
     sx0 = max(0, int(round(sx_cap))); sy0 = max(0, int(round(sy)))
@@ -1434,16 +1434,16 @@ BLACK_UNDERSHOOT_KEPT_PCT = 0.5     # of the pulse height
 
 def measure_pulse_response(Y, U, V, affine, raster=None) -> Dict[str, Any]:
     """Sample the three 2T pulse cells (white-on-black, black-on-white,
-    white-on-grey) and return per-cell amplitude, FWHM, ringing, echo
+    white-on-gray) and return per-cell amplitude, FWHM, ringing, echo
     and the undershoot beyond the background, plus the ringing beside
     the grid lines pooled over the chart (`grid_lines`).
 
     The headline ringing figure is the pooled one: it rests on many
-    lines instead of one. The pulse on grey stands in when too few grid
+    lines instead of one. The pulse on gray stands in when too few grid
     segments are in the picture.
 
     A black clipper shows as a white-on-black pulse with no undershoot
-    below black while the white-on-grey pulse has one.
+    below black while the white-on-gray pulse has one.
 
     The returned dict carries a `regions` list + a `summary` block with
     the headline numbers used by the overview table.
@@ -1478,11 +1478,11 @@ def measure_pulse_response(Y, U, V, affine, raster=None) -> Dict[str, Any]:
         summary["wob_undershoot_pct"] = wob.get("undershoot_pct")
     if wog:
         summary["wog_undershoot_pct"] = wog.get("undershoot_pct")
-    under_black, under_grey = summary["wob_undershoot_pct"], summary["wog_undershoot_pct"]
+    under_black, under_gray = summary["wob_undershoot_pct"], summary["wog_undershoot_pct"]
     if under_black is not None:
         if under_black >= BLACK_UNDERSHOOT_KEPT_PCT:
             summary["black_clipper_present"] = False
-        elif under_grey is not None and under_grey >= 1.0 and under_black < 0.3 * under_grey:
+        elif under_gray is not None and under_gray >= 1.0 and under_black < 0.3 * under_gray:
             summary["black_clipper_present"] = True
 
     grid_lines = measure_grid_line_ringing(Y, affine, raster)
@@ -1491,7 +1491,7 @@ def measure_pulse_response(Y, U, V, affine, raster=None) -> Dict[str, Any]:
         summary["ringing_source"] = "grid_lines"
     elif summary["wog_ringing_pct"] is not None:
         summary["ringing_pct"] = summary["wog_ringing_pct"]
-        summary["ringing_source"] = "pulse_on_grey"
+        summary["ringing_source"] = "pulse_on_gray"
 
     return {"regions": regions_out, "grid_lines": grid_lines, "summary": summary}
 
@@ -1588,8 +1588,8 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     raster = loc["raster"]
     validity = all_region_validity(M, raster)
 
-    # Level patches: both sets, several frames, then one result per colour
-    # and per grey level.
+    # Level patches: both sets, several frames, then one result per color
+    # and per gray level.
     tartan = [sample_patch(frames, r, M, raster) for r in tp_chart.TARTAN_REGIONS]
     tartan_right = [sample_patch(frames, r, M, raster)
                     for r in tp_chart.TARTAN_REGIONS_RIGHT]
@@ -1606,9 +1606,9 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
     meta["tool_version"] = _TOOL_VERSION
 
     # Levels come first: gain, black level, what is clipped, and the
-    # colours with the level error taken out.
+    # colors with the level error taken out.
     import tp_levels
-    levels = tp_levels.analyse(frames, M, raster, colors, gray_levels, variant)
+    levels = tp_levels.analyze(frames, M, raster, colors, gray_levels, variant)
     diagnosis = diagnose_levels(_trusted(colors), _trusted(gray_levels))
     levels["matrix"] = diagnosis["matrix"] if diagnosis else None
 
@@ -1656,7 +1656,7 @@ def measure(capture_path: str, frame_index: int) -> Dict[str, Any]:
         "gray_levels": gray_levels,
         # 3. Y/C separation
         "yc_separation": yc_separation,
-        # 4. colour accuracy
+        # 4. color accuracy
         "colors": colors,
         "chroma_staircase": chroma_staircase,
         # 5. chroma resolution and Y/C timing
@@ -1720,7 +1720,7 @@ def _main():
         xc = yc["cross_color"]
         parts = []
         if xc.get("static_diagonal_pct") is not None:
-            parts.append(f"cross-colour {xc['static_diagonal_pct']:.0f}% static")
+            parts.append(f"cross-color {xc['static_diagonal_pct']:.0f}% static")
         if xc.get("moving_pct") is not None:
             parts.append(f"{xc['moving_pct']:.0f}% moving")
         print(f"  Y/C separation: {', '.join(parts) or 'not measured'}; "

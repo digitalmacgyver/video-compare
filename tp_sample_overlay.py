@@ -66,7 +66,7 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
     M = np.asarray(reg["affine"], dtype=np.float64) if reg["affine"] is not None else None
 
     # ---- Level-patch windows, as measured ----
-    # Colour says how far to trust each: cyan (tartan) / yellow (gray)
+    # Color says how far to trust each: cyan (tartan) / yellow (gray)
     # when the whole window was picture, orange when only part of it was,
     # red when it was not measured or failed a self-check.
     status_color = {"partial": (0, 165, 255), "out_of_frame": (0, 0, 255),
@@ -154,7 +154,7 @@ def annotate(capture_path: str, json_path: str, frame_index: int = 60) -> np.nda
 
     # Header overlay
     cap_name = os.path.basename(capture_path)
-    # Header goes in plain grey above and below the SNELL & WILCOX
+    # Header goes in plain gray above and below the SNELL & WILCOX
     # lettering, where it covers nothing that is measured.
     _draw_label(bgr, 340, 389, cap_name, (255, 255, 255))
     flag = reg.get("quality_flag", "?")

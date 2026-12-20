@@ -133,7 +133,7 @@
     "ideal_frame_md5": "32e9865a7d1a8d4558b0b0bffad8e9c0",
     "tp_chart_version": 2,
     "tool_version": "tp_measure 0.2",
-    "schema_version": 3
+    "schema_version": 4
   },
   "region_validity": {
     "YEL": {
@@ -438,7 +438,7 @@
       "coverage": 1.0,
       "reasons": []
     },
-    "PLUGE_GREY": {
+    "PLUGE_GRAY": {
       "status": "ok",
       "coverage": 1.0,
       "reasons": []
@@ -1653,7 +1653,7 @@
         "used_in_fit": true
       },
       {
-        "id": "PLUGE_GREY",
+        "id": "PLUGE_GRAY",
         "pct": 35.0,
         "role": "mid",
         "ideal_y10": 370.59999999999997,
@@ -1819,7 +1819,7 @@
       "fit_points": [
         "G1",
         "PULSE_WOG_BG",
-        "PLUGE_GREY",
+        "PLUGE_GRAY",
         "G2",
         "BACKGROUND",
         "G3",
@@ -1887,7 +1887,7 @@
             "shortfall_pct": 6.657792273960203
           }
         ],
-        "alert": "chroma is clipped at code 960: colour above 76% saturation is lost (seen on MAG_100, RED_100)",
+        "alert": "chroma is clipped at code 960: color above 76% saturation is lost (seen on MAG_100, RED_100)",
         "headroom_note": null
       }
     },
@@ -1925,7 +1925,7 @@
         }
       }
     },
-    "colors_normalised": [
+    "colors_normalized": [
       {
         "id": "yellow",
         "name": "yellow_75",
@@ -1935,12 +1935,12 @@
           175.99999999999994,
           566.641940085592
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           657.126697282119,
           171.42985499423918,
           558.4121734526182
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           11.02469728211895,
           -4.570145005760764,
           -8.229766632973792
@@ -1957,12 +1957,12 @@
           625.3905191873589,
           176.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           538.1952910267933,
           622.0980961941383,
           174.62634486494358
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           13.63829102679324,
           -3.2924229932206117,
           -1.3736551350564241
@@ -1979,12 +1979,12 @@
           848.0,
           457.358059914408
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           159.38344244900975,
           843.5262854964815,
           453.5709568031788
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           20.485442449009724,
           -4.473714503518522,
           -3.7871031112292144
@@ -2001,12 +2001,12 @@
           398.6094808126411,
           848.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           276.2580031859386,
           397.432166547554,
           841.3026952484715
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           15.815003185938622,
           -1.177314265087091,
           -6.697304751528463
@@ -2023,12 +2023,12 @@
           734.6094808126411,
           793.3580599144079
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           349.3115316240084,
           734.1710471567428,
           789.630170017273
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           13.970531624008402,
           -0.43843365589827954,
           -3.727889897134901
@@ -2045,12 +2045,12 @@
           289.3905191873589,
           230.64194008559207
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           463.7510376112026,
           282.0394875177774,
           224.4256736390247
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           14.092037611202556,
           -7.351031669581516,
           -6.216266446567374
@@ -2062,7 +2062,7 @@
     "alerts": [
       "black sits at +7.2 IRE: NTSC setup (7.5 IRE) was not removed",
       "white is clipped at code 940: source levels above 93.8% are lost (6.2% of the range)",
-      "chroma is clipped at code 960: colour above 76% saturation is lost (seen on MAG_100, RED_100)"
+      "chroma is clipped at code 960: color above 76% saturation is lost (seen on MAG_100, RED_100)"
     ],
     "headroom_notes": [],
     "risk_direction": [
@@ -3099,7 +3099,7 @@
       },
       {
         "id": "PULSE_WOG",
-        "kind": "pulse_white_on_grey",
+        "kind": "pulse_white_on_gray",
         "background_y10": 298.7249999999999,
         "peak_y10": 940.5,
         "amplitude_y10": 641.7750000000001,

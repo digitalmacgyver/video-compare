@@ -17,20 +17,20 @@ def test_synthesize_shapes():
     assert Y.dtype == np.uint16
 
 
-def test_synthesize_grey_background_dominates():
+def test_synthesize_gray_background_dominates():
     Y, U, V = tp_synthesize.synthesize(720, 486)
-    # Most pixels (>= 50%) should be grey-background; we overlay tartan,
+    # Most pixels (>= 50%) should be gray-background; we overlay tartan,
     # gray strip, and grid lines on top.
-    grey_count = int((Y == tp_chart.GREY_BACKGROUND_Y10).sum())
-    assert grey_count > Y.size * 0.5, (
-        f"only {grey_count}/{Y.size} pixels at grey level"
+    gray_count = int((Y == tp_chart.GRAY_BACKGROUND_Y10).sum())
+    assert gray_count > Y.size * 0.5, (
+        f"only {gray_count}/{Y.size} pixels at gray level"
     )
 
 
-def test_synthesize_chroma_centred_off_color_regions():
+def test_synthesize_chroma_centered_off_color_regions():
     Y, U, V = tp_synthesize.synthesize(720, 486)
     # In the lower-right quadrant (no tartan/gray/triangle in stage 1),
-    # chroma should be the centre value 512 everywhere except where grid
+    # chroma should be the center value 512 everywhere except where grid
     # lines fall.
     u_mid = U[300:400, 250:300]
     v_mid = V[300:400, 250:300]
@@ -55,7 +55,7 @@ def test_synthesize_tartan_centers():
     for r in tp_chart.TARTAN_REGIONS:
         x, y, w, h = r["ideal_box"]
         cx, cy = x + w // 2, y + h // 2
-        # Sample a 3x3 patch at the box centre to avoid grid edges.
+        # Sample a 3x3 patch at the box center to avoid grid edges.
         y_sample = float(Y[cy - 1:cy + 2, cx - 1:cx + 2].mean())
         u_sample = float(U[cy - 1:cy + 2, cx // 2 - 1:cx // 2 + 2].mean())
         v_sample = float(V[cy - 1:cy + 2, cx // 2 - 1:cx // 2 + 2].mean())
@@ -210,7 +210,7 @@ def test_synthesize_renders_black_circle_dark_ring_at_expected_radius():
         y = int(round(cy + ry * math.sin(theta)))
         if 0 <= x < 720 and 0 <= y < 486:
             sampled += 1
-            if Y[y, x] < tp_chart.GREY_BACKGROUND_Y10 - 100:
+            if Y[y, x] < tp_chart.GRAY_BACKGROUND_Y10 - 100:
                 dark_count += 1
     assert sampled >= 24, f"only {sampled} ring samples landed in-frame"
     assert dark_count >= int(0.75 * sampled), \
@@ -239,8 +239,8 @@ def test_synthesized_bursts_have_expected_modulation():
         x, y, w, h = r["ideal_box"]
         win = Y[y:y + h, x:x + w].astype(np.float32)
         amp = float(win.max() - win.min())
-        # Luma bursts are full black-to-white sinusoids. The colour bursts
-        # alternate two 75% colours, whose luma differs by far less
+        # Luma bursts are full black-to-white sinusoids. The color bursts
+        # alternate two 75% colors, whose luma differs by far less
         # (red/cyan 262 codes, blue/yellow 507).
         want = 200 if r["kind"] == "chroma_burst" else 600
         assert amp > want, f"{r['id']}: amp={amp:.0f}, want >{want}"
@@ -254,7 +254,7 @@ def test_synth_grid_lines_at_subpixel_positions():
     dip = 502.0 - Y[300, 112:130].astype(float)
     centroid = float((dip * xs).sum() / dip.sum())
     assert abs(centroid - tp_chart.grid_x(2)) < 0.1, centroid
-    # Horizontal line 1 is centred on 53.5 and vertically soft: rows 53
+    # Horizontal line 1 is centered on 53.5 and vertically soft: rows 53
     # and 54 near black, 52 and 55 half dark, 51 and 56 faint.
     col = Y[50:58, 150].astype(float)
     dark = (502.0 - col) / 438.0
@@ -315,9 +315,9 @@ def test_synth_wedge_frequency_and_shape():
         sn = np.sin(2 * np.pi * f / 13.5 * (xs - xc))
         A = np.stack([c, sn], axis=1)
         a, b = np.linalg.lstsq(A, seg, rcond=None)[0]
-        assert abs(a - 438.0) < 3.0, (row, a)       # white at the centre
+        assert abs(a - 438.0) < 3.0, (row, a)       # white at the center
         assert abs(b) < 3.0, (row, b)
-        # Plain grey outside the fan.
+        # Plain gray outside the fan.
         assert abs(float(Y[row, int(xc - half) - 4]) - 502) < 1
     # Nothing above the first row or below the last.
     assert abs(float(Y[tp_chart.WEDGE_FIRST_ROW - 2, 567]) - 502) < 1
@@ -342,8 +342,8 @@ import shutil
 
 TESTS_NO_TMPDIR = [
     test_synthesize_shapes,
-    test_synthesize_grey_background_dominates,
-    test_synthesize_chroma_centred_off_color_regions,
+    test_synthesize_gray_background_dominates,
+    test_synthesize_chroma_centered_off_color_regions,
     test_synthesize_grid_intersections_dark,
     test_synthesize_tartan_centers,
     test_synthesize_gray_strip_centers,

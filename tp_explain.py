@@ -20,12 +20,12 @@ import numpy as np
 
 import tp_chart
 
-_GREY = float(tp_chart.GREY_BACKGROUND_Y10)
+_GRAY = float(tp_chart.GRAY_BACKGROUND_Y10)
 _BLACK = float(tp_chart.BLACK_Y10)
 _WHITE = float(tp_chart.WHITE_Y10)
 _RANGE = float(tp_chart.Y_RANGE)
-_CENTRE = float(tp_chart.CHROMA_CENTER)
-CHROMA_FULL = 448.0                       # a 100% colour, in codes from the centre
+_CENTER = float(tp_chart.CHROMA_CENTER)
+CHROMA_FULL = 448.0                       # a 100% color, in codes from the center
 NS_PER_PX = 1000.0 / tp_chart.NTSC_SAMPLE_RATE_MHZ
 
 Planes = Tuple[np.ndarray, np.ndarray, np.ndarray]
@@ -85,7 +85,7 @@ def decibel_examples() -> List[Example]:
         ratio = 10.0 ** (db / 20.0)
         label = ("0 dB: the chart" if db == 0
                  else f"\u2212{abs(db):g} dB: {ratio * 100:.0f}% of the contrast")
-        out.append((label, _picture((_GREY + (Y - _GREY) * ratio, U, V), [box])))
+        out.append((label, _picture((_GRAY + (Y - _GRAY) * ratio, U, V), [box])))
     return out
 
 
@@ -107,7 +107,7 @@ def frequency_examples() -> List[Example]:
 
 
 def level_examples() -> List[Example]:
-    """The three PLUGE cells (white, grey, black) with a gain error, a
+    """The three PLUGE cells (white, gray, black) with a gain error, a
     gain error that reaches the clip level, and a raised black."""
     import tp_overview_crops
     Y, U, V = _chart()
@@ -130,8 +130,8 @@ RMS_STEPS_PCT = (0.0, 2.0, 10.0, 50.0)
 
 
 def rms_examples() -> List[Example]:
-    """The 400 TVL diagonal burst with false colour of a stated RMS size
-    added: a slow rainbow, the look of cross-colour."""
+    """The 400 TVL diagonal burst with false color of a stated RMS size
+    added: a slow rainbow, the look of cross-color."""
     Y, U, V = _chart()
     box = _burst("BURST_400TVL_DIAG")["ideal_box"]
     h, wc = U.shape
@@ -140,7 +140,7 @@ def rms_examples() -> List[Example]:
     out = []
     for pct in RMS_STEPS_PCT:
         a = pct / 100.0 * CHROMA_FULL      # constant length, turning hue: RMS = a
-        label = "the chart: no colour" if pct == 0 else f"false colour {pct:g}% RMS"
+        label = "the chart: no color" if pct == 0 else f"false color {pct:g}% RMS"
         out.append((label, _picture((Y, U + a * np.cos(phase), V + a * np.sin(phase)),
                                     [box])))
     return out
@@ -150,7 +150,7 @@ DELAY_STEPS_NS = (0.0, 75.0, 150.0, 300.0)
 
 
 def delay_examples() -> List[Example]:
-    """The 1 MHz red/cyan burst with its colour moved to the right of
+    """The 1 MHz red/cyan burst with its color moved to the right of
     its brightness."""
     import tp_overview_crops
     Y, U, V = _chart()
@@ -163,14 +163,14 @@ def delay_examples() -> List[Example]:
 
     out = []
     for ns in DELAY_STEPS_NS:
-        label = ("the chart: colour on its brightness" if ns == 0
-                 else f"colour {ns:g} ns late ({ns / NS_PER_PX:.0f} px right)")
+        label = ("the chart: color on its brightness" if ns == 0
+                 else f"color {ns:g} ns late ({ns / NS_PER_PX:.0f} px right)")
         out.append((label, _picture((Y, shifted(U, ns), shifted(V, ns)), [box])))
     return out
 
 
-def colour_examples() -> List[Example]:
-    """The colour bars with a hue error and with a chroma gain error."""
+def color_examples() -> List[Example]:
+    """The color bars with a hue error and with a chroma gain error."""
     Y, U, V = _chart()
     x0, y0, x1, y1 = (min(r["extent"][0] for r in tp_chart.TARTAN_REGIONS[:8]),
                       min(r["extent"][1] for r in tp_chart.TARTAN_REGIONS[:8]),
@@ -178,12 +178,12 @@ def colour_examples() -> List[Example]:
                       max(r["extent"][3] for r in tp_chart.TARTAN_REGIONS[:8]))
     left = int(math.ceil(x0)) + int(math.ceil(x0)) % 2
     box = (left, int(math.ceil(y0)), (int(x1) - left) // 2 * 2, int(y1) - int(math.ceil(y0)))
-    u, v = U - _CENTRE, V - _CENTRE
+    u, v = U - _CENTER, V - _CENTER
 
     def turned(deg, gain=1.0):
         t = math.radians(deg)
-        return (Y, _CENTRE + gain * (u * math.cos(t) - v * math.sin(t)),
-                _CENTRE + gain * (u * math.sin(t) + v * math.cos(t)))
+        return (Y, _CENTER + gain * (u * math.cos(t) - v * math.sin(t)),
+                _CENTER + gain * (u * math.sin(t) + v * math.cos(t)))
 
     cases = [("the chart", turned(0.0)),
              ("hue +5\u00b0", turned(5.0)),
@@ -197,7 +197,7 @@ RINGING_STEPS_PCT = (0.0, 2.0, 5.0, 10.0)
 
 
 def ringing_examples() -> List[Example]:
-    """The 2T pulse on grey with ringing of a stated size either side."""
+    """The 2T pulse on gray with ringing of a stated size either side."""
     import tp_overview_crops
     Y, U, V = _chart()
     wog = next(r for r in tp_chart.PULSE_REGIONS if r["id"] == "PULSE_WOG")
@@ -247,8 +247,8 @@ EXPLAINERS: List[Dict[str, Any]] = [
             "separately, that fit across a width equal to the picture's height. For this "
             "525-line system <code>TV lines = 79 &times; MHz</code>. Vertical detail is "
             "given directly in TV lines.",
-            "Landmarks: 3.58 MHz (284 TV lines) is the colour subcarrier, where luma and "
-            "colour are hardest to tell apart; 4.2 MHz (333) is the limit of NTSC broadcast; "
+            "Landmarks: 3.58 MHz (284 TV lines) is the color subcarrier, where luma and "
+            "color are hardest to tell apart; 4.2 MHz (333) is the limit of NTSC broadcast; "
             "6.75 MHz (535) is the most a 720-pixel line can hold.",
         ],
         "caption": "Slices of the chart's frequency wedge",
@@ -268,10 +268,10 @@ EXPLAINERS: List[Dict[str, Any]] = [
             "whatever is pushed past a clip is gone. That is why a level error is reported "
             "twice: as a correction to make, and as a risk at the end it pushes toward. "
             "Other percentages in the report say what they are a percentage of: the "
-            "capture's black-to-white span, a fully saturated colour, or the height of a "
+            "capture's black-to-white span, a fully saturated color, or the height of a "
             "pulse.",
         ],
-        "caption": "The chart's white, grey and black reference cells",
+        "caption": "The chart's white, gray and black reference cells",
         "examples": level_examples,
     },
     {
@@ -282,12 +282,12 @@ EXPLAINERS: List[Dict[str, Any]] = [
             "has no single height: square every sample, average the squares, take the "
             "square root. For a steady sine wave it is 0.71 of the peak; for noise it is "
             "the standard deviation.",
-            "The report uses it for signals that should not be there at all. Cross-colour "
-            "is the RMS of the colour found on a black-and-white pattern, as a percentage "
-            "of a fully saturated colour (448 codes). The trail beside a grid line is the "
+            "The report uses it for signals that should not be there at all. Cross-color "
+            "is the RMS of the color found on a black-and-white pattern, as a percentage "
+            "of a fully saturated color (448 codes). The trail beside a grid line is the "
             "RMS of what is left beside it, as a percentage of the line's depth.",
         ],
-        "caption": "The chart's 400 TV line diagonal burst, with false colour added",
+        "caption": "The chart's 400 TV line diagonal burst, with false color added",
         "examples": rms_examples,
     },
     {
@@ -298,29 +298,29 @@ EXPLAINERS: List[Dict[str, Any]] = [
             "lasts 74 ns (the samples are taken at 13.5 MHz) and the chart is 52.9 "
             "microseconds wide.",
             "A 2T pulse or grid line is 250 ns wide at half its height, 3.4 pixels; a path "
-            "that softens edges makes it wider. Y/C delay is how far colour sits from the "
-            "brightness it belongs to: +74 ns means the colour is one pixel to the right.",
+            "that softens edges makes it wider. Y/C delay is how far color sits from the "
+            "brightness it belongs to: +74 ns means the color is one pixel to the right.",
         ],
-        "caption": "The chart's 1 MHz red and cyan burst, with its colour delayed",
+        "caption": "The chart's 1 MHz red and cyan burst, with its color delayed",
         "examples": delay_examples,
     },
     {
-        "id": "colour",
-        "title": "Chroma gain, hue in degrees and colour error",
+        "id": "color",
+        "title": "Chroma gain, hue in degrees and color error",
         "text": [
-            "Colour is carried as two numbers that together make an arrow pointing away "
-            "from grey: the length of the arrow is the saturation and its direction is the "
+            "Color is carried as two numbers that together make an arrow pointing away "
+            "from gray: the length of the arrow is the saturation and its direction is the "
             "hue.",
-            "Chroma gain is the error in length: &minus;10% means every colour is a tenth "
-            "paler. Hue is the error in direction, in degrees: every colour turned the same "
-            "way round the colour circle. Both can be corrected afterwards, as long as "
+            "Chroma gain is the error in length: &minus;10% means every color is a tenth "
+            "paler. Hue is the error in direction, in degrees: every color turned the same "
+            "way round the color circle. Both can be corrected afterward, as long as "
             "nothing was clipped.",
-            "Colour error is what is left once those two are removed: the distance between "
-            "where a colour landed and where it belongs, as a percentage of a fully "
-            "saturated colour.",
+            "Color error is what is left once those two are removed: the distance between "
+            "where a color landed and where it belongs, as a percentage of a fully "
+            "saturated color.",
         ],
-        "caption": "The chart's colour bars",
-        "examples": colour_examples,
+        "caption": "The chart's color bars",
+        "examples": color_examples,
     },
     {
         "id": "ringing",
@@ -333,7 +333,7 @@ EXPLAINERS: List[Dict[str, Any]] = [
             "it. A line that is merely wider than it should be is not ringing: its skirt "
             "stays on the line's own side of the background.",
         ],
-        "caption": "The chart's 2T pulse on grey, with ringing added either side",
+        "caption": "The chart's 2T pulse on gray, with ringing added either side",
         "examples": ringing_examples,
     },
 ]

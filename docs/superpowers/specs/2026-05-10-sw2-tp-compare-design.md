@@ -113,10 +113,10 @@ The synthesizer emits at the SDI active raster: 720×486. Captures vary:
   720×486, no padding required.
 - DVD-rip ProRes sources (e.g., `sw2_dvdrip_sample.mov`): 720×480. The DVD
   pipeline drops 6 active lines (typically 3 top + 3 bottom). `tp_measure.py`
-  pads the capture to 720×486 with the chart's grey-background level
+  pads the capture to 720×486 with the chart's gray-background level
   (Y10 ≈ 502, U=V=512) before registration. Landmarks within the padded
   margin are skipped.
-- Other rasters: padded with grey to 720×486 if smaller, or rejected with a
+- Other rasters: padded with gray to 720×486 if smaller, or rejected with a
   clear error if the raster doesn't match an expected NTSC active size.
 
 We do not maintain two synthesized ideal-frame variants. Padding the capture
@@ -133,13 +133,13 @@ range 64–960).
 ### Reference values (from the TPG20/21 manual + chart spec)
 
 The TPG's internal scale uses 10-bit, 588 levels black-to-white, with
-`grey_background = 548 / 588 ≈ 50% IRE`. After decode to BT.601 limited range:
+`gray_background = 548 / 588 ≈ 50% IRE`. After decode to BT.601 limited range:
 
 | Region | Ideal Y10 (NTSC, limited-range) | Source |
 |---|---|---|
 | Black | 64 | BT.601 |
 | White | 940 | BT.601 |
-| Grey background | ≈ 502 (50% IRE) | TPG spec |
+| Gray background | ≈ 502 (50% IRE) | TPG spec |
 | Gray step 20% | 239.2 | `64 + 0.20 × 876` |
 | Gray step 40% | 414.4 | `64 + 0.40 × 876` |
 | Gray step 60% | 589.6 | `64 + 0.60 × 876` |
@@ -172,8 +172,8 @@ The TPG manual section we have is for PAL. For NTSC SW2:
 
 `tp_synthesize.py` produces only what Stage 1 needs:
 
-- Grey background filling the active picture (Y10 ≈ 502, U=V=512).
-- Black rectangular grid lines on the grey, drawn with 168 ns line width
+- Gray background filling the active picture (Y10 ≈ 502, U=V=512).
+- Black rectangular grid lines on the gray, drawn with 168 ns line width
   (≈ 2.3 samples at 13.5 MHz, anti-aliased to subpixel edges).
 - Top-left tartan: 4×2 block of color rectangles, sharp edges, uniform
   interior, ideal YUV from `tp_chart.py`.
@@ -182,7 +182,7 @@ The TPG manual section we have is for PAL. For NTSC SW2:
   because it sits next to the Stage 1 region and is harmless filler. The
   other boundary triangles arrive in Stage 2.
 
-Everything else on the ideal frame is grey-background-with-grid filler. The
+Everything else on the ideal frame is gray-background-with-grid filler. The
 synthesizer is structured so adding Stage 2/3 regions is additive — each
 region is an independent renderer registered with `tp_chart.py`.
 
@@ -220,10 +220,10 @@ Per operator guidance: **avoid landmarks in high-frequency-prone regions** —
 tartan box corners, burst region edges, the chart border, anywhere ringing
 or comb-filter artifacts will corrupt the position estimate.
 
-Stage 1 uses **black-grid-line intersections on the grey background** as
+Stage 1 uses **black-grid-line intersections on the gray background** as
 landmarks. The grid is sin²-shaped 168 ns lines drawn by the TPG itself —
 specifically engineered for registration-quality measurement. A grid-line
-intersection on flat grey background is the safest signal we have:
+intersection on flat gray background is the safest signal we have:
 no chroma involved, surrounded by uniform low-frequency content, sub-pixel
 detectable.
 
@@ -246,13 +246,13 @@ explicitly excluded.
 
 For each landmark, within its search window in the captured frame:
 
-1. Threshold to find dark pixels (Y10 below `0.3 × grey_background`,
+1. Threshold to find dark pixels (Y10 below `0.3 × gray_background`,
    i.e. ≈ 150).
 2. Verify the dark cluster looks like a "+" cross: at least one
    approximately-horizontal run AND one approximately-vertical run of dark
    pixels intersect within the window. A single dark blob (no cross
    structure) is rejected.
-3. Compute the dark-cluster centroid weighted by `(grey_background - Y10)`
+3. Compute the dark-cluster centroid weighted by `(gray_background - Y10)`
    — gives subpixel accuracy.
 4. Return `(detected_x, detected_y, confidence)`.
 
@@ -284,7 +284,7 @@ extract single frame at index # default 60; configurable via --frame
 if field_order indicates progressive:
     emit warning to stderr; flag in JSON _meta
 if (w, h) != (720, 486):
-    pad to 720×486 with grey-background YUV (Y10≈502, U=V=512)
+    pad to 720×486 with gray-background YUV (Y10≈502, U=V=512)
     record padding offsets in _meta
 
 run registration → affine M
@@ -375,7 +375,7 @@ regions?") will be designed when we see real data from multiple processors.
 A new test file `test_cases/test_tp_chart.py` (and helpers as needed)
 validates:
 
-- Synthesizer at 720×486 produces a frame with Y10 ≈ 502 in the grey
+- Synthesizer at 720×486 produces a frame with Y10 ≈ 502 in the gray
   background, Y10 ≈ 64 along the grid lines, and the expected tartan/gray
   YUV in the relevant box centers — all checked by sampling, no eyeballing.
 - Registration end-to-end on the synthesized ideal: feed `tp_measure.py`
@@ -547,14 +547,14 @@ closer to the original signal.
   frames N..M" or an explicit per-capture override.
 - ~~**NTSC version of the boundary triangles**~~ — RESOLVED: per the
   composite-decoder whitepaper "Source Picture" (NTSC), the boundary
-  markers are **black filled triangles** on the grey background. The
+  markers are **black filled triangles** on the gray background. The
   Stage 1 synthesizer's `_draw_boundary_triangle_upper_left` already
   draws black, which is correct. Stage 2's detector should look for
   dark-cluster centroids inside known cells (not white-on-black template
   matching).
-- **Grey background level**: derived from spec at 50% IRE → Y10 ≈ 502.
+- **Gray background level**: derived from spec at 50% IRE → Y10 ≈ 502.
   Verify against the codex captures; if real captures consistently
-  diverge by a known offset, treat as a measurement (a "grey-level
+  diverge by a known offset, treat as a measurement (a "gray-level
   offset" datum) rather than adjusting the synthesizer.
 
 ## Why not the alternatives we considered

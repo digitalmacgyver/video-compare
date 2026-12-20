@@ -58,10 +58,10 @@ def test_fixture_shift_updates_ground_truth_and_frame():
     # Triangle TL back corner shifted by (5, 7).
     tl_orig = gt0["triangles"]["TL"]["back_corner_1"]
     assert gt["triangles"]["TL"]["back_corner_1"] == (tl_orig[0] + 5, tl_orig[1] + 7)
-    # First 7 rows are the grey-background fill from the shift.
-    assert (Y[:7, :] == tp_chart.GREY_BACKGROUND_Y10).all()
-    # First 5 columns are the grey-background fill.
-    assert (Y[:, :5] == tp_chart.GREY_BACKGROUND_Y10).all()
+    # First 7 rows are the gray-background fill from the shift.
+    assert (Y[:7, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
+    # First 5 columns are the gray-background fill.
+    assert (Y[:, :5] == tp_chart.GRAY_BACKGROUND_Y10).all()
 
 
 def test_fixture_rotation_updates_ground_truth_positions():
@@ -100,12 +100,12 @@ def test_fixture_blur_softens_edges_but_preserves_truth():
     Y, _, _, gt = tp_fixtures.synthesize_with_ground_truth(blur_sigma=1.5)
     assert gt == gt0
     # A grid-line pixel was black (Y10=64); after a 1.5σ blur over ~9 px it
-    # rises but should still be substantially darker than grey.
+    # rises but should still be substantially darker than gray.
     # Pick any grid landmark.
     lm = tp_chart.GRID_LANDMARKS[0]
     gx, gy = int(round(lm["ideal_x"])), int(lm["ideal_y"] + 0.5)
     assert Y[gy, gx] > tp_chart.BLACK_Y10
-    assert Y[gy, gx] < tp_chart.GREY_BACKGROUND_Y10 - 50
+    assert Y[gy, gx] < tp_chart.GRAY_BACKGROUND_Y10 - 50
 
 
 def test_fixture_clip_top_invalidates_TL_TR_apexes():
@@ -184,7 +184,7 @@ def test_simulate_capture_subpixel_horizontal_shift():
     Yi, _, _ = _ideal()
     Y, U, V, t = tp_fixtures.simulate_capture(shift_x=2.5)
     # A vertical grid line (dark dip) moves right by 2.5 px. Compare the
-    # dip centroid on a row with plain grey either side of the line
+    # dip centroid on a row with plain gray either side of the line
     # (grid line 2 at x = 121.3, in the row of cells below the bursts).
     row_i = 502.0 - Yi[135, 110:134].astype(float)
     row_s = 502.0 - Y[135, 110:134].astype(float)

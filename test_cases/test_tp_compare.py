@@ -124,14 +124,14 @@ def test_report_tool_measures_again_when_the_file_is_old():
 def test_sections_come_in_order_of_importance_with_no_score():
     html = tp_compare.render_page([_cap("alpha"), _cap("beta")])
     ids = re.findall(r'<section id="([a-z]+)">', html)
-    assert ids == ["glance", "resolution", "levels", "yc", "colour", "chroma",
+    assert ids == ["glance", "resolution", "levels", "yc", "color", "chroma",
                    "transient", "vertical", "position", "decoder", "appendix",
                    "measures"], ids
     for word in ("Overall", "overall score</th>", "/100", "Score"):
         assert word not in html, word
     assert "There is no overall score" in html
     for n, title in enumerate(("Luma resolution", "Luma levels and clipping",
-                               "Y/C separation", "Colour accuracy",
+                               "Y/C separation", "Color accuracy",
                                "Chroma resolution and Y/C timing", "Transient response",
                                "Vertical resolution", "Picture position and active area",
                                "Decoder guess"), 1):
@@ -145,7 +145,7 @@ def test_row_labels_are_the_same_everywhere():
     assert tp_compare.capture_labels(
         [_cap("tpg_composite_alpha_sdi"), _cap("tpg_composite_beta_sdi"),
          _cap("dvd_rip")]) == ["alpha_sdi", "beta_sdi", "dvd_rip"]
-    for sid in ("glance", "resolution", "levels", "yc", "colour", "chroma",
+    for sid in ("glance", "resolution", "levels", "yc", "color", "chroma",
                 "transient", "vertical", "position", "decoder"):
         sec = _section(html, sid)
         for label in ("alpha_sdi", "beta_sdi", "dvd_rip"):
@@ -187,13 +187,13 @@ def test_an_svideo_capture_is_not_given_a_decoder_guess():
     assert "none needed (S-Video)" in row and "resemble a 2D (line) comb" in row
     assert "none needed" not in _row(dec, "composite_three_sdi")
     glance = _section(html, "glance")
-    assert "S-Video input: luma and colour arrived apart, yet the Y/C figures resemble " \
+    assert "S-Video input: luma and color arrived apart, yet the Y/C figures resemble " \
            "a 2D (line) comb" in glance
     assert glance.count("decoder guess: 2D (line) comb") == 1          # composite "three"
     assert glance.count("S-Video input") == 2
 
 
-def test_more_captures_than_colours_are_coloured_by_how_the_signal_arrived():
+def test_more_captures_than_colors_are_colored_by_how_the_signal_arrived():
     few = [_cap(f"tpgSw2_composite_p{k}_sdi") for k in range(8)]
     html = tp_compare.render_page(few)
     charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
@@ -214,10 +214,10 @@ def test_more_captures_than_colours_are_coloured_by_how_the_signal_arrived():
     key = res[res.index('class="series-key"'):res.index("</div>", res.index('class="series-key"'))]
     assert key.count('class="stroke"') == 2
     assert "composite (6)" in key and "S-Video (5)" in key and "point at a line" in key
-    # the swatch beside a name is the colour its line wears
+    # the swatch beside a name is the color its line wears
     assert f'style="background:{a}"></span>{_name("composite_p0_sdi")}</th>' in res
     assert f'style="background:{b}"></span>{_name("svideo_p4_sdi")}</th>' in res
-    # names that say nothing about the link: one colour, one group
+    # names that say nothing about the link: one color, one group
     html = tp_compare.render_page([_cap(f"clip{k}") for k in range(9)])
     charts = json.loads(re.search(r"var charts = (\[.*?\]);\n", html, re.S).group(1))
     assert {d["color"] for d in charts[0]["datasets"]} == {a}
@@ -406,28 +406,28 @@ def test_yc_section_values_and_not_applicable_sources():
     assert "zone plate not found" in _row(yc, "dvd")
 
 
-def test_colour_section_shows_swatches_errors_and_matrix():
+def test_color_section_shows_swatches_errors_and_matrix():
     c = _cap("sat", levels__chroma__gain_pct=31.6, levels__chroma__hue_deg=-6.0)
     c["levels"]["matrix"]["best"] = "conv_601_to_709"
     c["levels"]["clipping"]["chroma"].update(
         {"verdict": "clipping", "alert": "chroma is clipped at code 960"})
     html = tp_compare.render_page([c])
-    col = _section(html, "colour")
+    col = _section(html, "color")
     row = _row(col, "sat")
     assert "+31.6%" in row and f"{MINUS}6.0\u00b0" in row
     assert row.count("mk-bad") == 3, row            # gain, hue, clipping
     assert "fits a 601-to-709 conversion better" in row and "mk-warn" in row
     assert "chroma is clipped at code 960" in row
-    assert col.count('class="swatch"') == 12        # six colours, chart and delivered
+    assert col.count('class="swatch"') == 12        # six colors, chart and delivered
     for name in ("yellow", "cyan", "blue", "red", "magenta", "green"):
         assert f"<th>{name}</th>" in col
     assert tp_compare._css_rgb([940, 512, 512]) == "rgb(255,255,255)"
     assert tp_compare._css_rgb([64, 512, 512]) == "rgb(0,0,0)"
-    # a colour that could not be measured says so
+    # a color that could not be measured says so
     c2 = _cap("cut")
     c2["colors"][0].update({"status": "out_of_frame", "measured_yuv10": None,
                             "reasons": ["top 30 chart lines missing"]})
-    col = _section(tp_compare.render_page([c2]), "colour")
+    col = _section(tp_compare.render_page([c2]), "color")
     assert "not measured" in col and col.count('class="swatch"') == 10
 
 
@@ -479,12 +479,12 @@ def test_ringing_comes_from_the_grid_lines_and_a_wide_line_is_not_ringing():
     # the pooled profile is charted for both captures
     assert '"id": "chart-grid-line"' in html
 
-    # too few grid lines in the picture: the pulse on grey stands in, and the report says so
+    # too few grid lines in the picture: the pulse on gray stands in, and the report says so
     few = _cap("few")
     few["pulse_response"]["grid_lines"] = {"status": "not_measured", "segments_used": 2,
                                            "segments_total": 8}
     few["pulse_response"]["summary"].update({"ringing_pct": 1.3,
-                                             "ringing_source": "pulse_on_grey"})
+                                             "ringing_source": "pulse_on_gray"})
     html = tp_compare.render_page([few])
     tr = _section(html, "transient")
     assert "too few grid lines are in the picture" in tr
@@ -543,7 +543,7 @@ def test_tolerance_bands_are_listed():
     assert "within \u00b12%" in app and f"at least {MINUS}1 dB" in app
 
 
-def test_charts_carry_one_dataset_per_capture_in_fixed_colours():
+def test_charts_carry_one_dataset_per_capture_in_fixed_colors():
     html = tp_compare.render_page([_cap("a"), _cap("b"), _cap("c")])
     m = re.search(r"var charts = (\[.*?\]);\n", html, re.S)
     charts = json.loads(m.group(1))
@@ -560,7 +560,7 @@ def test_charts_carry_one_dataset_per_capture_in_fixed_colours():
     assert [r["y"] for r in res["refLines"]] == [-3.0, -6.0]
     assert 1.5 < res["datasets"][0]["data"][0]["x"] < 1.7
     assert abs(res["datasets"][0]["data"][0]["y"]) < 0.3
-    # the same colours key the rows
+    # the same colors key the rows
     assert f'style="background:{tp_compare.SERIES[1]}"></span>b</th>' in html
     # rendering again starts from a clean list
     again = tp_compare.render_page([_cap("a")])
@@ -625,9 +625,9 @@ def test_every_measured_section_shows_its_crops_with_the_ideal_first():
             caps.append(tp_compare.load_capture(path))
         html = tp_compare.render_page(caps)
         for sid, caption in (
-                ("levels", "PLUGE as captured (3x): white, grey and black cells"),
-                ("chroma", "Colour bursts as captured (3x): 0.5, 1.0 and 1.5 MHz"),
-                ("transient", "2T pulses as captured (3x): on grey, on black, on white"),
+                ("levels", "PLUGE as captured (3x): white, gray and black cells"),
+                ("chroma", "Color bursts as captured (3x): 0.5, 1.0 and 1.5 MHz"),
+                ("transient", "2T pulses as captured (3x): on gray, on black, on white"),
                 ("vertical", "Vertical bursts as captured (3x): 100, 200 and 300 TV lines")):
             sec = _section(html, sid)
             assert f'<div class="figs-title">{caption}</div>' in sec, sid
@@ -693,7 +693,7 @@ TESTS = [
     test_row_labels_are_the_same_everywhere,
     test_capture_labels,
     test_capture_names_are_read_into_their_fields,
-    test_more_captures_than_colours_are_coloured_by_how_the_signal_arrived,
+    test_more_captures_than_colors_are_colored_by_how_the_signal_arrived,
     test_an_svideo_capture_is_not_given_a_decoder_guess,
     test_names_are_escaped_in_html_and_in_the_chart_script,
     test_ideal_capture_is_all_good_with_nothing_to_note,
@@ -704,14 +704,14 @@ TESTS = [
     test_a_deep_notch_does_not_flatten_the_response_chart,
     test_partial_wedge_is_explained,
     test_yc_section_values_and_not_applicable_sources,
-    test_colour_section_shows_swatches_errors_and_matrix,
+    test_color_section_shows_swatches_errors_and_matrix,
     test_chroma_resolution_and_delay,
     test_transient_section,
     test_ringing_comes_from_the_grid_lines_and_a_wide_line_is_not_ringing,
     test_vertical_and_position_sections,
     test_decoder_section_marks_the_best_candidate,
     test_tolerance_bands_are_listed,
-    test_charts_carry_one_dataset_per_capture_in_fixed_colours,
+    test_charts_carry_one_dataset_per_capture_in_fixed_colors,
     test_a_capture_with_nothing_measured_still_renders,
     test_sidecar_images_are_embedded_when_present,
     test_every_measured_section_shows_its_crops_with_the_ideal_first,

@@ -22,7 +22,7 @@ does not shorten the frequency axis, which comes from the chart.
 The fixed bursts are fitted the same way over every row of their box and
 serve as cross-checks on the wedge.
 
-The same fit measures the row-9 colour bursts (chroma response and Y/C
+The same fit measures the row-9 color bursts (chroma response and Y/C
 delay, measure_chroma_resolution) and the near-horizontal bursts
 (vertical resolution, measure_vertical_resolution).
 """
@@ -259,13 +259,13 @@ def measure_resolution(frames, affine, raster=None, scale_x: float = 1.0,
 
 
 # ---------------------------------------------------------------------
-# chroma resolution and Y/C delay: the row-9 colour bursts
+# chroma resolution and Y/C delay: the row-9 color bursts
 # ---------------------------------------------------------------------
 #
-# Each burst is a sinusoid between two 75% colours, luma and chroma in
+# Each burst is a sinusoid between two 75% colors, luma and chroma in
 # step. A sine fit at the burst frequency to Y, U and V gives:
 #   - chroma response: the fitted chroma amplitude against what the two
-#     colours should give at the capture's own chroma gain (flat patches
+#     colors should give at the capture's own chroma gain (flat patches
 #     are the low-frequency reference);
 #   - Y/C delay: the phase of the chroma sinusoid against the luma one.
 # The 0.5 MHz burst is blue/yellow (mostly Cb), the 1.0 and 1.5 MHz
@@ -327,7 +327,7 @@ def _chroma_burst(frames, region, affine, scale_x, luma_gain, chroma_gain, raste
                          xcs - xc, cpp)
         cv = _fit_phasor(V[r0:r1 + 1, j0:j1 + 1].astype(np.float64).mean(axis=0),
                          xcs - xc, cpp)
-        # the part of the chroma swing that lies along the two colours
+        # the part of the chroma swing that lies along the two colors
         chroma.append((cu * du + cv * dv) / dc / (dc / 2.0))
     ly, lc = complex(np.mean(luma)), complex(np.mean(chroma))
     c_pct = abs(lc) / chroma_gain * 100.0
@@ -345,7 +345,7 @@ def measure_chroma_resolution(frames, affine, raster=None, scale_x: float = 1.0,
     """Chroma response at 0.5, 1.0 and 1.5 MHz and the Y/C delay.
 
     Returns bursts (in order of frequency), the chroma -3 dB point, and
-    the delay per colour pair: positive when chroma is late (displaced
+    the delay per color pair: positive when chroma is late (displaced
     to the right of luma)."""
     affine = np.asarray(affine, dtype=np.float64)
     regions = sorted((r for r in tp_chart.BURST_REGIONS if r["kind"] == "chroma_burst"),

@@ -47,7 +47,7 @@
 **ARTIFACT_REGIONS**:
 - `HD_RED_TOP` — strip above red block in (9,10)-(9,12). Box `(550, 427, 160, 5)`. `artifact_kind="hanging_dots"`.
 - `HD_MAGENTA_TOP` — strip above magenta steps in (9,1)-(9,3). Box `(30, 427, 130, 5)`.
-- `DC_TARTAN_BELOW` — grey region below tartan in cell (2,1). Box `(10, 64, 44, 40)`. `artifact_kind="dot_crawl"`.
+- `DC_TARTAN_BELOW` — gray region below tartan in cell (2,1). Box `(10, 64, 44, 40)`. `artifact_kind="dot_crawl"`.
 - `XC_BURST_300TVL` — chroma in the 300 tvl burst (luma-only on chart). Box `(250, 61, 40, 40)`. `artifact_kind="cross_color"`.
 - `XC_BURST_400TVL` — same, 400 tvl. Box `(430, 61, 40, 40)`.
 - `XC_WEDGE_4MHz` — chroma in 4 MHz wedge. Box `(550, 223, 40, 40)`.

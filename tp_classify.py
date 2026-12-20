@@ -5,15 +5,15 @@ the chart (tp_artifacts.measure_yc):
 
   notch       a band-stop filter in luma at the subcarrier. Vertical
               stripes near 3.58 MHz are lost from luma and come out as
-              colour; subcarrier dots crawl through flat colour.
+              color; subcarrier dots crawl through flat color.
   comb_2d     a line comb. Vertical stripes pass untouched, but diagonal
               detail near the subcarrier is taken for chroma: the diagonal
-              bursts lose their luma and turn into colour. A plain line
-              comb also leaves hanging dots on horizontal colour edges;
+              bursts lose their luma and turn into color. A plain line
+              comb also leaves hanging dots on horizontal color edges;
               an adaptive one does not.
   comb_3d     a frame comb. A still picture separates almost perfectly,
-              so the static patterns are clean; the travelling zone plate
-              is not still, and colour appears on it.
+              so the static patterns are clean; the traveling zone plate
+              is not still, and color appears on it.
   component   nothing a composite decoder does is visible, static or
               moving: the signal was probably never composite.
   clean_static  the still patterns are clean and no moving pattern was
@@ -23,7 +23,7 @@ the chart (tp_artifacts.measure_yc):
 Each rule is the plain average of its terms, every term a confidence in
 [0, 1] that ramps between a "no" and a "yes" value. One failed term
 lowers a rule; it cannot veto it. The guess is informative only: it
-labels the artefacts already reported, it does not grade the capture.
+labels the artifacts already reported, it does not grade the capture.
 """
 from __future__ import annotations
 from typing import Any, Dict, Optional
@@ -31,7 +31,7 @@ from typing import Any, Dict, Optional
 # (no, yes): the term is 0 at `no`, 1 at `yes`, linear between. With
 # no > yes the term rewards small values.
 RAMPS = {
-    # cross-colour, % of a 100% colour, above the chroma noise floor
+    # cross-color, % of a 100% color, above the chroma noise floor
     "xc_diagonal_high":  (10.0, 40.0),
     "xc_diagonal_low":   (5.0, 1.5),
     "xc_vertical_high":  (5.0, 20.0),
@@ -43,7 +43,7 @@ RAMPS = {
     "diag_loss_absent":  (-3.0, -1.0),
     "notch_present":     (3.0, 10.0),
     "notch_absent":      (3.0, 1.0),
-    # subcarrier in flat colour, % of span above the floor
+    # subcarrier in flat color, % of span above the floor
     "dot_crawl_present": (1.0, 4.0),
 }
 HANGING_DOTS_PCT = 2.0      # above the floor: a plain line comb
@@ -142,11 +142,11 @@ def classify_yc(yc: Dict[str, Any]) -> Dict[str, Any]:
     elif best == "comb_2d":
         hd = m["hanging_dots_pct"]
         if hd is not None:
-            detail = ("hanging dots on horizontal colour edges: a plain line comb"
+            detail = ("hanging dots on horizontal color edges: a plain line comb"
                       if hd > HANGING_DOTS_PCT else
                       "no hanging dots: an adaptive comb")
     elif best == "comb_3d":
-        detail = "clean on still patterns, colour on the moving zone plate"
+        detail = "clean on still patterns, color on the moving zone plate"
     return {
         "decoder_class": best,
         "label": LABELS[best],

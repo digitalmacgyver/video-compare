@@ -121,7 +121,7 @@ def test_response_is_relative_to_the_captures_own_levels():
         assert abs(a["amplitude_pct"] - b["amplitude_pct"]) < 0.6, (a, b)
     assert abs(r["minus_6db"]["mhz"] - ref["minus_6db"]["mhz"]) < 0.03
     # Against the nominal 876 codes the same capture reads 12% low
-    # everywhere, which is the error this normalisation removes.
+    # everywhere, which is the error this normalization removes.
     nominal = _resolution(sigma, span=None, luma_gain=0.88, luma_offset=25)
     assert nominal["reference"].startswith("nominal")
     assert abs(nominal["low_frequency_amplitude_pct"]
@@ -282,7 +282,7 @@ def test_dvd_star_has_19_spoke_pairs():
 
 
 # ---------------------------------------------------------------------
-# chroma resolution and Y/C delay (row-9 colour bursts)
+# chroma resolution and Y/C delay (row-9 color bursts)
 # ---------------------------------------------------------------------
 
 def _kernel_response(cycles_per_sample, sigma):
@@ -371,7 +371,7 @@ def test_chroma_bursts_follow_the_picture_and_report_loss():
     for b in c["bursts"]:
         assert abs(b["chroma_pct"] - 100.0) < 1.0, b
         assert abs(b["delay_ns"]) < 3.0, b
-    # the bottom 60 lines blanked: the colour bursts are gone
+    # the bottom 60 lines blanked: the color bursts are gone
     c = tp_freq.measure_chroma_resolution([_ideal()], IDENTITY, _raster(y1=425.0))
     assert c["status"] == "out_of_frame"
     assert all(b["chroma_pct"] is None for b in c["bursts"])

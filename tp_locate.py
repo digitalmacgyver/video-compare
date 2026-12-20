@@ -4,7 +4,7 @@
 Capture devices differ from one another by where they put the picture,
 not by how they distort it: a whole number of lines up or down, a
 fraction of a pixel sideways, and at most a fraction of a percent of
-horizontal scale (analogue against digitally stored chart). They do not
+horizontal scale (analog against digitally stored chart). They do not
 rotate, skew or stretch the picture vertically. The locator therefore
 fits exactly that:
 
@@ -16,7 +16,7 @@ place a measurement window.
 
 Method
   1. Darkness maps: each pixel as a fraction of the way from the frame's
-     grey background to its black, so the fit is independent of the
+     gray background to its black, so the fit is independent of the
      capture's levels.
   2. Row offset: correlate the per-row mean darkness with the ideal
      chart's over whole-line shifts. The grid lines every 54 rows make
@@ -40,7 +40,7 @@ import numpy as np
 
 import tp_chart
 
-CX = 359.5                 # centre of the 720-sample line; scale pivot
+CX = 359.5                 # center of the 720-sample line; scale pivot
 MAX_ROW_SEARCH = 40
 MAX_COL_SEARCH = 24
 DARK_THRESHOLD = 0.75      # darkness above which a pixel counts as dark
@@ -71,16 +71,16 @@ SKEW_OK_PX_PER_100_LINES = 0.30
 # ---------------------------------------------------------------------
 
 def darkness(Y: np.ndarray) -> Tuple[np.ndarray, float, float]:
-    """Map luma to 0 (grey background) .. 1 (black). Returns
-    (D, grey_level, black_level). Levels come from the frame itself: the
-    grey background is its most common value and black its darkest
+    """Map luma to 0 (gray background) .. 1 (black). Returns
+    (D, gray_level, black_level). Levels come from the frame itself: the
+    gray background is its most common value and black its darkest
     substantial population, so gain and offset errors drop out."""
     y = Y.astype(np.float32)
-    grey = float(np.median(y))
+    gray = float(np.median(y))
     black = float(np.percentile(y, 1.0))
-    span = max(grey - black, 1.0)
-    D = np.clip((grey - y) / span, 0.0, 1.0)
-    return D, grey, black
+    span = max(gray - black, 1.0)
+    D = np.clip((gray - y) / span, 0.0, 1.0)
+    return D, gray, black
 
 
 _IDEAL_CACHE: Dict[str, Any] = {}
@@ -138,9 +138,9 @@ def to_canvas(Y: np.ndarray, U: np.ndarray, V: np.ndarray, row_offset: int):
     """Re-index a capture by chart row: returns 486-row planes in which
     chart row r is row r, plus a boolean array marking which rows hold
     captured picture. Rows the capture does not contain are filled with
-    the grey background / neutral chroma and marked False."""
+    the gray background / neutral chroma and marked False."""
     h = Y.shape[0]
-    Yc = np.full((486, Y.shape[1]), tp_chart.GREY_BACKGROUND_Y10, dtype=Y.dtype)
+    Yc = np.full((486, Y.shape[1]), tp_chart.GRAY_BACKGROUND_Y10, dtype=Y.dtype)
     Uc = np.full((486, U.shape[1]), tp_chart.CHROMA_CENTER, dtype=U.dtype)
     Vc = np.full((486, V.shape[1]), tp_chart.CHROMA_CENTER, dtype=V.dtype)
     rows_present = np.zeros(486, dtype=bool)
@@ -173,7 +173,7 @@ def _coarse_shift_x(Dc: np.ndarray, rows_ok: np.ndarray) -> int:
 
 
 def _segment_centroid(Dc, rows, x_expected) -> Optional[Tuple[float, float]]:
-    """Sub-pixel centre of a vertical grid-line segment. The profile is
+    """Sub-pixel center of a vertical grid-line segment. The profile is
     the median over the segment's rows, which removes anything that
     crosses the line (the big circle, text). Returns (x, depth) or None
     when there is no clean, isolated dip."""
@@ -188,7 +188,7 @@ def _segment_centroid(Dc, rows, x_expected) -> Optional[Tuple[float, float]]:
     depth = float(prof[i])
     if depth < 0.5:
         return None
-    # The dip must be isolated: grey within the window on both sides.
+    # The dip must be isolated: gray within the window on both sides.
     if i < 3 or i > len(prof) - 4:
         return None
     if prof[:i - 2].min() > 0.2 or prof[i + 3:].min() > 0.2:
@@ -207,7 +207,7 @@ def _segment_centroid(Dc, rows, x_expected) -> Optional[Tuple[float, float]]:
 
 def _measure_segments(Dc, rows_present, dx_coarse):
     """Centroid of every vertical grid-line segment that exists. Returns
-    a list of (chart_x, measured_x, row_centre)."""
+    a list of (chart_x, measured_x, row_center)."""
     out = []
     for k in range(1, tp_chart.GRID_COLS):      # lines 0 and 12 are picture edges
         xk = tp_chart.grid_x(k)
@@ -346,12 +346,12 @@ def _picture_extent(Dc, rows_present, Di, shift_x, scale_x):
 
 
 def detect_variant(Yc: np.ndarray, rows_present: np.ndarray, shift_x: float,
-                   scale_x: float, grey: float, black: float) -> str:
+                   scale_x: float, gray: float, black: float) -> str:
     """Which chart variant a located capture shows. The standard chart
-    draws its boundary arrows black on grey; the DVD variant draws them
+    draws its boundary arrows black on gray; the DVD variant draws them
     white in a black box. Looks at the middle of each arrow's base."""
     votes = {"standard": 0, "dvd": 0}
-    span = max(grey - black, 1.0)
+    span = max(gray - black, 1.0)
     for tri in tp_chart.BOUNDARY_TRIANGLES:
         cx, back_y = tri["ideal_back_midpoint"]
         x = int(round(CX + shift_x + scale_x * (cx - CX)))
@@ -361,9 +361,9 @@ def detect_variant(Yc: np.ndarray, rows_present: np.ndarray, shift_x: float,
         if not rows or not (2 <= x < Yc.shape[1] - 2):
             continue
         level = float(np.median(Yc[rows, x - 2:x + 3]))
-        if level > grey + 0.5 * span:
+        if level > gray + 0.5 * span:
             votes["dvd"] += 1
-        elif level < grey - 0.5 * span:
+        elif level < gray - 0.5 * span:
             votes["standard"] += 1
     return "dvd" if votes["dvd"] > votes["standard"] else "standard"
 
@@ -468,16 +468,16 @@ def locate(Y: np.ndarray) -> Dict[str, Any]:
     """
     if Y.shape[1] != 720:
         raise ValueError(f"unexpected width {Y.shape[1]}; expected 720")
-    D, grey, black = darkness(Y)
+    D, gray, black = darkness(Y)
     result: Dict[str, Any] = {
         "method": "picture_locator", "chart_variant": None,
         "row_offset": None, "shift_x": None, "scale_x": None,
         "affine_matrix": None, "quality_flag": "failed",
         "quality_reason": None, "checks": {}, "raster": None,
-        "levels": {"grey": grey, "black": black},
+        "levels": {"gray": gray, "black": black},
     }
-    if grey - black < 60:
-        result["quality_reason"] = "no chart: frame has no grey/black contrast"
+    if gray - black < 60:
+        result["quality_reason"] = "no chart: frame has no gray/black contrast"
         return result
 
     row_offset, row_ncc, row_margin = _find_row_offset(D)
@@ -486,8 +486,8 @@ def locate(Y: np.ndarray) -> Dict[str, Any]:
         return result
     Dc, _, _, rows_present = to_canvas(D, D[:, ::2], D[:, ::2], row_offset)
     Yc, _, _, _ = to_canvas(Y, Y[:, ::2], Y[:, ::2], row_offset)
-    # to_canvas fills absent rows with luma grey; in a darkness map that
-    # must be 0 (grey).
+    # to_canvas fills absent rows with luma gray; in a darkness map that
+    # must be 0 (gray).
     Dc = Dc.astype(np.float32)
     Dc[~rows_present] = 0.0
 
@@ -535,7 +535,7 @@ def locate(Y: np.ndarray) -> Dict[str, Any]:
 
     result.update({
         "chart_variant": detect_variant(Yc, rows_present, shift_x, scale_x,
-                                        grey, black),
+                                        gray, black),
         "row_offset": int(row_offset),
         "shift_x": float(shift_x),
         "scale_x": float(scale_x),

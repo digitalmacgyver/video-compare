@@ -7,12 +7,12 @@ Outputs (per capture, alongside the _stage2.json):
   <stem>_overview_burst_300TVL.png    300 TVL diagonal burst
   <stem>_overview_burst_400TVL.png    400 TVL diagonal burst
   <stem>_overview_radial.png          radial wedge
-  <stem>_overview_levels.png          PLUGE white, grey and black
-  <stem>_overview_chroma_bursts.png   0.5 / 1.0 / 1.5 MHz colour bursts
-  <stem>_overview_pulses.png          2T pulses on grey, on black, on white
+  <stem>_overview_levels.png          PLUGE white, gray and black
+  <stem>_overview_chroma_bursts.png   0.5 / 1.0 / 1.5 MHz color bursts
+  <stem>_overview_pulses.png          2T pulses on gray, on black, on white
   <stem>_overview_vertical.png        100 / 200 / 300 TVL vertical bursts
 
-Each image is one or more chart boxes side by side, nearest-neighbour
+Each image is one or more chart boxes side by side, nearest-neighbor
 upscaled BGR8 (4x for a single box, 3x for a row of three), no
 annotation. The report shows them at that size: scaling fine stripes by
 anything but a whole number draws a pattern that is not in the capture. The boxes are chart coordinates placed
@@ -34,7 +34,7 @@ import tp_synthesize
 _UPSCALE = 4
 _UPSCALE_STRIP = 3                # for images of several boxes
 _GAP_PX = 2                       # between the boxes of one image, before upscaling
-_GAP_BGR = (38, 32, 29)           # the report's surface colour
+_GAP_BGR = (38, 32, 29)           # the report's surface color
 _PAD_PX = 3                       # surround shown beyond a feature's extent
 
 
@@ -73,11 +73,11 @@ def _crops() -> Dict[str, Tuple[str, List[Tuple[float, float, float, float]]]]:
         "RADIAL_WEDGE":      ("_overview_radial.png",
                               [tp_chart.RADIAL_WEDGE["cell_box"]]),
         # Each PLUGE cell holds a patch 6% inside the end of the range with
-        # the end itself in its centre: a centre that cannot be told from
+        # the end itself in its center: a center that cannot be told from
         # its surround is an end that has been clipped.
         "LEVELS":            ("_overview_levels.png",
                               [_extent_box(_by_id(tp_chart.PLUGE_REGIONS, rid))
-                               for rid in ("PLUGE_WHITE_OUTER", "PLUGE_GREY",
+                               for rid in ("PLUGE_WHITE_OUTER", "PLUGE_GRAY",
                                            "PLUGE_BLACK_OUTER")]),
         "CHROMA_BURSTS":     ("_overview_chroma_bursts.png",
                               [_extent_box(burst(rid), pad_y=0)

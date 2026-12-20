@@ -38,7 +38,7 @@ def _raster(y0=0.0, y1=485.0):
             "lines_lost": {"top": int(y0), "bottom": int(485 - y1)}}
 
 
-def test_ideal_chart_has_no_decoder_artefacts():
+def test_ideal_chart_has_no_decoder_artifacts():
     yc = _yc(_frames())
     xc, loss, xl = yc["cross_color"], yc["luma_loss"], yc["cross_luma"]
     assert yc["applicable"]
@@ -54,9 +54,9 @@ def test_ideal_chart_has_no_decoder_artefacts():
     assert xc["moving_pct"] is None
 
 
-def test_cross_colour_is_a_percentage_of_a_full_colour():
+def test_cross_color_is_a_percentage_of_a_full_color():
     """A constant chroma offset of (120, 90) codes is 150 codes of
-    colour: 33.5% of a 100% colour."""
+    color: 33.5% of a 100% color."""
     frames = _frames()
     _, U, V = frames[0]
     tp_fixtures.inject_chroma_offset(U, V, _box("BURST_400TVL_DIAG"), 120, 90)
@@ -65,7 +65,7 @@ def test_cross_colour_is_a_percentage_of_a_full_colour():
     assert abs(xc["static_diagonal_pct"] - 150 / 448 * 100) < 0.5, xc["static_diagonal_pct"]
     assert xc["static_diagonal_region"] == "400 TVL diagonal burst"
     assert xc["static_vertical_pct"] < 0.1
-    # a capture with 20% excess chroma gain renders the same colour 20% larger
+    # a capture with 20% excess chroma gain renders the same color 20% larger
     yc = _yc(frames, chroma_gain=1.2)
     assert abs(yc["cross_color"]["static_diagonal_pct"] - 150 / 448 / 1.2 * 100) < 0.5
     # the vertical-stripe bursts are separate
@@ -108,7 +108,7 @@ def test_notch_in_the_wedge_is_found():
     assert abs(loss["notch_mhz"] - 3.58) < 0.2, loss
 
 
-def test_subcarrier_in_luma_flat_colour_and_edges():
+def test_subcarrier_in_luma_flat_color_and_edges():
     amp = 30.0                                   # codes; 60 peak to peak
     want = 2 * amp / SPAN * 100.0
     frames = _frames(2)
@@ -120,7 +120,7 @@ def test_subcarrier_in_luma_flat_colour_and_edges():
     assert xl["hanging_dots_pct"] < 0.5
     assert xl["floor_pct"] < 0.1
 
-    # Hanging dots sit on the two lines either side of the colour edge.
+    # Hanging dots sit on the two lines either side of the color edge.
     frames = _frames(2)
     x, y, w, h = _box("HD_RED_TOP")
     for i, (Y, _, _) in enumerate(frames):
@@ -132,15 +132,15 @@ def test_subcarrier_in_luma_flat_colour_and_edges():
 
 def test_moving_zone_plate_is_followed():
     frames = _frames(3)
-    centres = [200.0, 204.0, 208.0]
-    for (Y, U, V), cy in zip(frames, centres):
+    centers = [200.0, 204.0, 208.0]
+    for (Y, U, V), cy in zip(frames, centers):
         tp_fixtures.draw_zone_plate(Y, cy)
         tp_fixtures.inject_chroma_offset(U, V, (188, int(cy) - 70, 164, 140), 80, 60)
     xc = _yc(frames)["cross_color"]
     zp = xc["zone_plate"]
     assert zp["status"] == "ok" and zp["moving"]
     assert abs(zp["travel_lines"] - 8.0) < 1.0, zp
-    for got, want in zip(zp["center_y"], centres):
+    for got, want in zip(zp["center_y"], centers):
         assert abs(got - want) < 1.0, (got, want)
     assert abs(xc["moving_pct"] - 100 / 448 * 100) < 2.0, xc["moving_pct"]
 
@@ -196,11 +196,11 @@ def test_dvd_source_is_not_applicable():
 
 
 TESTS = [
-    test_ideal_chart_has_no_decoder_artefacts,
-    test_cross_colour_is_a_percentage_of_a_full_colour,
+    test_ideal_chart_has_no_decoder_artifacts,
+    test_cross_color_is_a_percentage_of_a_full_color,
     test_luma_lost_on_the_diagonal_bursts,
     test_notch_in_the_wedge_is_found,
-    test_subcarrier_in_luma_flat_colour_and_edges,
+    test_subcarrier_in_luma_flat_color_and_edges,
     test_moving_zone_plate_is_followed,
     test_levels_do_not_change_the_percentages,
     test_regions_out_of_picture_are_not_measured,

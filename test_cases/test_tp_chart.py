@@ -16,8 +16,8 @@ def test_constants_exist():
     assert tp_chart.BLACK_Y10 == 64
     assert tp_chart.WHITE_Y10 == 940
     assert tp_chart.CHROMA_CENTER == 512
-    # Grey background = 50% IRE in BT.601 limited range = 64 + 0.5*876 = 502
-    assert tp_chart.GREY_BACKGROUND_Y10 == 502
+    # Gray background = 50% IRE in BT.601 limited range = 64 + 0.5*876 = 502
+    assert tp_chart.GRAY_BACKGROUND_Y10 == 502
     # 4-step grays at 20/40/60/80% IRE
     assert tp_chart.GRAY_IDEAL_Y10 == (239.2, 414.4, 589.6, 764.8)
 
@@ -116,7 +116,7 @@ def test_gray_regions():
         assert r["expected"]["v10"] == 512
         assert r["sample"] == {"kind": "center_window", "size_frac": 1.0}
         # The strip is rows 39..48; the window keeps 2 lines clear of the
-        # tartan row above and the grey below.
+        # tartan row above and the gray below.
         x, y, w, h = r["ideal_box"]
         assert y >= 41 and y + h - 1 <= 46, r["id"]
         assert w >= 16
@@ -246,8 +246,8 @@ def test_black_circle_catalog():
     bc = tp_chart.BLACK_CIRCLE
     assert bc["id"] == "BC"
     assert bc["kind"] == "black_circle"
-    # Measured on all seven sources (fit rms under 0.2 px): centred on
-    # the chart's centre line and between rows 242 and 243; vertical
+    # Measured on all seven sources (fit rms under 0.2 px): centered on
+    # the chart's center line and between rows 242 and 243; vertical
     # semi-axis 241.6 lines, horizontal 266.1 px (10:11 PAR).
     assert abs(bc["ideal_cx"] - tp_chart.grid_x(6)) < 0.01
     assert bc["ideal_cy"] == 242.5
@@ -296,7 +296,7 @@ def test_burst_frequencies_are_as_captured():
     assert approx(f["BURST_400TVL_V"]["frequency_MHz"], 5.042, 0.01)
     assert approx(f["BURST_4p43"]["frequency_MHz"], 4.359, 0.01)
     assert approx(f["BURST_4p286_SECAM"]["frequency_MHz"], 4.215, 0.01)
-    # 400 TVL diagonal: horizontal component at the colour subcarrier.
+    # 400 TVL diagonal: horizontal component at the color subcarrier.
     d = f["BURST_400TVL_DIAG"]
     assert approx(d["frequency_MHz"], 3.566, 0.01)
     assert approx(d["fy_cycles_per_line"], 0.2910, 0.001)
@@ -327,20 +327,20 @@ def test_wedge_geometry():
 def test_pluge_regions():
     ids = [r["id"] for r in tp_chart.PLUGE_REGIONS]
     assert set(ids) == {"PLUGE_WHITE_OUTER", "PLUGE_WHITE_INNER",
-                        "PLUGE_BLACK_OUTER", "PLUGE_BLACK_INNER", "PLUGE_GREY"}
+                        "PLUGE_BLACK_OUTER", "PLUGE_BLACK_INNER", "PLUGE_GRAY"}
     lv = {r["id"]: r["expected_y10"] for r in tp_chart.PLUGE_REGIONS}
     assert approx(lv["PLUGE_WHITE_OUTER"], 885.25, 0.01)
     assert lv["PLUGE_WHITE_INNER"] == 940
     assert approx(lv["PLUGE_BLACK_OUTER"], 129.7, 0.01)
     assert lv["PLUGE_BLACK_INNER"] == 64
-    assert approx(lv["PLUGE_GREY"], 370.6, 0.01)
+    assert approx(lv["PLUGE_GRAY"], 370.6, 0.01)
     for r in tp_chart.PLUGE_REGIONS:
         xl, yt, xr, yb = r["extent"]
         for (x, y, w, h) in r["sample_boxes"]:
             assert xl + 1.5 <= x and x + w - 1 <= xr - 1.5, r["id"]
             assert yt + 1.5 <= y and y + h - 1 <= yb - 1.5, r["id"]
-            if r["id"] == "PLUGE_GREY":
-                continue        # the grey box has no bars
+            if r["id"] == "PLUGE_GRAY":
+                continue        # the gray box has no bars
             # Clear of the two bars.
             for bl, br in tp_chart.PLUGE_BAR_X:
                 assert x > br + 2 or x + w - 1 < bl - 2, r["id"]
@@ -392,7 +392,7 @@ def test_artifact_regions_catalog():
         assert 0 <= y and y + h <= 486
         assert x % 2 == 0 and w % 2 == 0
     box = {r["id"]: r["ideal_box"] for r in tp_chart.ARTIFACT_REGIONS}
-    # Hanging-dot strips straddle the top edge (y = 439.5) of the colour
+    # Hanging-dot strips straddle the top edge (y = 439.5) of the color
     # blocks; cross-luma boxes lie inside them.
     for rid in ("HD_RED_TOP", "HD_MAGENTA_TOP"):
         x, y, w, h = box[rid]

@@ -30,7 +30,7 @@ source.
 - **Two captures clip.** `dvsc` and `es35v` did not remove NTSC setup (black sits
   7 to 8 IRE high) and both clip white at code 940, losing the top 4.6% and
   6.2% of the range. `dvsc` also runs chroma 32% hot and clips it. `snellld` is 9.4%
-  dark, but nothing is clipped, so that error can be corrected afterwards.
+  dark, but nothing is clipped, so that error can be corrected afterward.
 - **Y/C separation splits the decoders into two groups.** `dps`, `dvsc` and `iq`
   turn the diagonal bursts into rainbows (82 to 99% of a full color) and lose
   the luma there: 2D comb filters. `es35v` and the two `snell` decoders are

@@ -37,7 +37,7 @@ def test_detect_grid_intersection_on_synthesized_ideal():
 
 def test_detect_grid_intersection_off_grid_returns_none():
     Y, _, _ = tp_synthesize.synthesize(720, 486)
-    # Look in a flat-grey region: cell centre at (270, 189) -- 30 px from
+    # Look in a flat-gray region: cell center at (270, 189) -- 30 px from
     # the nearest grid line at x=240/300 and 27 px from y=162/216, well
     # outside any 24-px search window.
     fid = {"kind": "grid_intersection",
@@ -109,8 +109,8 @@ def test_register_recovers_translation():
 
 
 def test_register_quality_flag_failure_when_no_landmarks_detect():
-    # All-grey frame: no grid -> no detections.
-    Y = np.full((486, 720), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+    # All-gray frame: no grid -> no detections.
+    Y = np.full((486, 720), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     result = tp_register.register(Y)
     assert result["quality_flag"] == "failed"
     assert result["affine_matrix"] is None
@@ -283,7 +283,7 @@ def test_dvd_variant_arrows_are_detected():
     # White arrow in a black box at the top-left arrow position.
     assert Y[10, 181] == tp_chart.WHITE_Y10
     assert Y[10, 172] == tp_chart.BLACK_Y10
-    assert Y[10, 160] == tp_chart.GREY_BACKGROUND_Y10
+    assert Y[10, 160] == tp_chart.GRAY_BACKGROUND_Y10
     identity = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
     # The standard catalog does not find them; the DVD catalog does.
     std = tp_register.detect_geometry(Y, identity, "standard")
@@ -298,8 +298,8 @@ def test_dvd_variant_arrows_are_detected():
         assert abs(t["apex_inferred"][1] - tri["ideal_apex"][1]) <= 1.0
     # On a 480-line (5/1) raster the tips are gone and reported as such.
     Yc = Y.copy()
-    Yc[:5] = tp_chart.GREY_BACKGROUND_Y10
-    Yc[485:] = tp_chart.GREY_BACKGROUND_Y10
+    Yc[:5] = tp_chart.GRAY_BACKGROUND_Y10
+    Yc[485:] = tp_chart.GRAY_BACKGROUND_Y10
     cut = tp_register.detect_geometry(Yc, identity, "dvd")
     assert cut["fiducials"]["triangles"]["TL"] is not None
     assert cut["fiducials"]["triangles"]["TL"]["apex_detected"] is None
@@ -338,7 +338,7 @@ def test_detect_black_circle_recovers_PAR_elliptical_ring():
     elliptical axes instead of forcing a round fit."""
     import cv2
     bc = tp_chart.BLACK_CIRCLE
-    Y = np.full((486, 720), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+    Y = np.full((486, 720), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     r_y = int(round(bc["expected_radius_px"]))
     r_x = int(round(r_y * tp_chart.NTSC_PAR_X_OVER_Y))
     cv2.ellipse(
@@ -410,7 +410,7 @@ def test_register_with_geometry_gracefully_handles_all_stage2_fail():
     """Grid-only frame: Stage 1 fit succeeds, but no triangles or cross
     exist. register_with_geometry must not crash, must add zero anchors,
     and the final fit must equal the initial fit."""
-    Y = np.full((486, 720), tp_chart.GREY_BACKGROUND_Y10, dtype=np.uint16)
+    Y = np.full((486, 720), tp_chart.GRAY_BACKGROUND_Y10, dtype=np.uint16)
     half = 1  # grid line width 3 -> half 1
     for x in range(0, 721, 60):
         x0 = max(0, x - half); x1 = min(720, x + half + 1)

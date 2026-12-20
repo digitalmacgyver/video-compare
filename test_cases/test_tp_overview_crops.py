@@ -56,9 +56,9 @@ def test_scale_is_a_whole_number():
 
 def test_ideal_crops_show_the_features():
     ideal = oc.ideal()
-    grey = lambda img: img.astype(float).mean(axis=2)
-    # PLUGE: a white cell, a grey cell, a black cell
-    lv = grey(ideal["LEVELS"])
+    gray = lambda img: img.astype(float).mean(axis=2)
+    # PLUGE: a white cell, a gray cell, a black cell
+    lv = gray(ideal["LEVELS"])
     third = lv.shape[1] // 3
     means = [lv[20:-20, k * third + 30:(k + 1) * third - 30].mean() for k in range(3)]
     assert means[0] > 180 and 60 < means[1] < 130 and means[2] < 60, means
@@ -66,20 +66,20 @@ def test_ideal_crops_show_the_features():
     h = lv.shape[0]
     assert lv[h // 2, third // 2] > lv[12, third // 2] + 8
     assert lv[h // 2, 2 * third + third // 2] < lv[12, 2 * third + third // 2] - 8
-    # colour bursts are coloured; the others are not
+    # color bursts are colored; the others are not
     spread = lambda img: float((img.max(axis=2).astype(int) - img.min(axis=2)).mean())
     assert spread(ideal["CHROMA_BURSTS"]) > 80
     for key in ("LEVELS", "PULSES", "VERTICAL", "BURST_3p58"):
         assert spread(ideal[key]) < 6, (key, spread(ideal[key]))
-    # pulses: on grey, on black, on white, each with a line down its middle
-    pu = grey(ideal["PULSES"])
+    # pulses: on gray, on black, on white, each with a line down its middle
+    pu = gray(ideal["PULSES"])
     third = pu.shape[1] // 3
     backs = [pu[:, k * third + 12:k * third + 40].mean() for k in range(3)]
     assert backs[1] < 10 < backs[0] < 100 and backs[2] > 245, backs
     mid = [pu[:, k * third + third // 2 - 9:k * third + third // 2 + 9] for k in range(3)]
     assert mid[0].max() > 240 and mid[1].max() > 240 and mid[2].min() < 15
     # vertical bursts: stripes get finer from left to right
-    ve = grey(ideal["VERTICAL"])
+    ve = gray(ideal["VERTICAL"])
     third = ve.shape[1] // 3
     flips = [int((np.diff(np.sign(ve[:, k * third + third // 2] - 128)) != 0).sum())
              for k in range(3)]

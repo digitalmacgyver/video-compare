@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tp_tolerances: the one table of tolerance bands for SW2 chart reports.
 
-These bands colour cells in a report; they are not scores. A quantity is
+These bands color cells in a report; they are not scores. A quantity is
 "good" inside the first limit, "warn" inside the second, "bad" beyond.
 Bands with a source come from references; the rest are proposals and are
 meant to be tuned here, in one place.
@@ -44,7 +44,7 @@ BANDS: Dict[str, Dict[str, Any]] = {
     },
     "color_vector_error_pct": {
         "kind": "upper", "good": 2.5, "warn": 5.0, "unit": "%",
-        "label": "Colour vector error after normalisation",
+        "label": "Color vector error after normalization",
         "source": "proposal",
     },
     # --- resolution ---
@@ -61,7 +61,7 @@ BANDS: Dict[str, Dict[str, Any]] = {
     # --- Y/C separation ---
     "cross_color_pct": {
         "kind": "upper", "good": 2.0, "warn": 10.0, "unit": "%",
-        "label": "Cross-colour (chroma made from luma detail)",
+        "label": "Cross-color (chroma made from luma detail)",
         "source": "proposal",
     },
     "luma_loss_db": {

@@ -5,9 +5,9 @@ yuv422p10le, BT.601 limited range, at the SDI active raster (720x486).
 
 Coordinate system
 -----------------
-All positions are CHART COORDINATES: the pixel-centre coordinates at which
+All positions are CHART COORDINATES: the pixel-center coordinates at which
 a feature appears in a nominal 720x486 capture of the TPG's composite
-output (pixel centres at integer x, y; an edge "at 32.1" lies between
+output (pixel centers at integer x, y; an edge "at 32.1" lies between
 pixel 32 and pixel 33). They were measured on the SDI reference captures
 (snellhd, snellld, iq agree to 0.1 px) and audited feature by feature; see
 docs/sw2_chart_layout.md. A nominal capture therefore maps to the chart
@@ -16,7 +16,7 @@ shift / horizontal scale that the picture locator reports.
 
 Frequencies are in MHz as present in such a capture (13.5 MHz sampling).
 The chart as stored digitally ("525 D1", e.g. the DVD version) is 0.38%
-narrower than its analogue rendering, so its frequencies read 0.38%
+narrower than its analog rendering, so its frequencies read 0.38%
 higher: that factor is the locator's horizontal scale, not a chart error.
 
 References:
@@ -36,8 +36,8 @@ WHITE_Y10 = 940
 CHROMA_CENTER = 512
 Y_RANGE = WHITE_Y10 - BLACK_Y10  # 876
 
-# Grey background level on the SW2 chart: 50% IRE per spec.
-GREY_BACKGROUND_Y10 = 502  # 64 + 0.5 * 876 = 502.0, rounded to 10-bit code
+# Gray background level on the SW2 chart: 50% IRE per spec.
+GRAY_BACKGROUND_Y10 = 502  # 64 + 0.5 * 876 = 502.0, rounded to 10-bit code
 
 # 4-step grayscale below the tartan: 20%, 40%, 60%, 80% IRE.
 # Values pre-computed (64 + N*876) to avoid floating-point accumulation errors.
@@ -93,8 +93,8 @@ GRID_PITCH_X = 59.47
 GRID_Y0 = -0.5
 GRID_PITCH_Y = 54.0
 GRID_LINE_FWHM_PX = 3.375    # a 2T line: 250 ns at 13.5 MHz, as every source measures
-# Horizontal grid lines are vertically soft: darkness (0 = grey, 1 =
-# black) of the rows at 0.5, 1.5 and 2.5 lines from the line centre.
+# Horizontal grid lines are vertically soft: darkness (0 = gray, 1 =
+# black) of the rows at 0.5, 1.5 and 2.5 lines from the line center.
 GRID_HLINE_PROFILE = (0.93, 0.51, 0.08)
 
 CHART_WIDTH_PX = GRID_COLS * GRID_PITCH_X          # 713.64 px = 52.86 us
@@ -103,7 +103,7 @@ CHART_HEIGHT_LINES = GRID_ROWS * GRID_PITCH_Y      # 486
 # line time) * 3/4. With the chart's own width this is 79.3 TVL per MHz
 # (the chart's 300 and 400 TVL bursts measure 3.783 and 5.042 MHz).
 TVL_PER_MHZ = 1.5 * CHART_WIDTH_PX / NTSC_SAMPLE_RATE_MHZ
-# Horizontal size of an analogue capture relative to the stored digital
+# Horizontal size of an analog capture relative to the stored digital
 # chart (grid pitch 59.47 px against 59.24 px).
 ANALOG_OVER_DIGITAL_H_SCALE = 59.47 / 59.245
 
@@ -120,7 +120,7 @@ def grid_y(j: float) -> float:
 
 def cell_rect(row: int, col: int) -> Tuple[float, float, float, float]:
     """(x_left, y_top, x_right, y_bottom) of cell (row, col), 1-based,
-    measured between the centres of its bounding grid lines."""
+    measured between the centers of its bounding grid lines."""
     return (grid_x(col - 1), grid_y(row - 1), grid_x(col), grid_y(row))
 
 
@@ -131,7 +131,7 @@ def cell_center(row: int, col: int) -> Tuple[float, float]:
 
 def int_box(rect, inset_x: float = 0.0, inset_y: float = 0.0,
             even: bool = True) -> Tuple[int, int, int, int]:
-    """Integer (x, y, w, h) of the pixels whose centres lie inside a float
+    """Integer (x, y, w, h) of the pixels whose centers lie inside a float
     rect (xl, yt, xr, yb) after insetting it. With even=True the box
     starts on an even x and has even width, so its 4:2:2 chroma crop is
     exact."""
@@ -167,8 +167,8 @@ GRID_NO_HLINE = set(
 # =====================================================================
 #
 # Each set fills two cells: four patches per row, each half a cell wide.
-#   rows  1..18   top tartan row      (75% colours)
-#   rows 19..38   bottom tartan row   (75% colours)
+#   rows  1..18   top tartan row      (75% colors)
+#   rows 19..38   bottom tartan row   (75% colors)
 #   rows 39..48   gray steps
 # Left set  (cells 1-2):  YEL CYN BLU RED / MAG GRN RED CYN / 20 40 60 80 %
 # Right set (cells 11-12): RED GRN BLU CYN / GRN MAG YEL MAG / 80 60 40 20 %
@@ -193,7 +193,7 @@ _COLORS_75 = {
     "blue":    (0.00, 0.00, 0.75),
 }
 
-# (id, colour) left to right.
+# (id, color) left to right.
 _TARTAN_LEFT = (
     (("YEL", "yellow"), ("CYN", "cyan"), ("BLU", "blue"), ("RED", "red")),
     (("MAG", "magenta"), ("GRN", "green"), ("RED2", "red"), ("CYN2", "cyan")),
@@ -215,13 +215,13 @@ def _build_tartan_regions(layout, first_col):
     regions = []
     for row_i, row in enumerate(layout):
         yt, yb = TARTAN_ROW_EDGES[row_i], TARTAN_ROW_EDGES[row_i + 1]
-        for i, (rid, colour) in enumerate(row):
+        for i, (rid, color) in enumerate(row):
             xl, xr = _patch_x(first_col, i)
             extent = (xl, yt, xr, yb)
-            y10, u10, v10 = rgb_norm_to_yuv10(*_COLORS_75[colour])
+            y10, u10, v10 = rgb_norm_to_yuv10(*_COLORS_75[color])
             regions.append({
                 "id": rid,
-                "name": f"{colour}_75",
+                "name": f"{color}_75",
                 "kind": "tartan_rect",
                 "extent": extent,
                 "ideal_box": int_box(extent, TARTAN_INSET_X, TARTAN_INSET_Y),
@@ -253,7 +253,7 @@ GRAY_REGIONS = _build_gray_regions(1, (1, 2, 3, 4), "")
 # Second, independent set at the top right. Same levels, different order.
 TARTAN_REGIONS_RIGHT = _build_tartan_regions(_TARTAN_RIGHT, 11)
 GRAY_REGIONS_RIGHT = _build_gray_regions(11, (4, 3, 2, 1), "R_")
-# id of the left-set patch that carries the same colour / level.
+# id of the left-set patch that carries the same color / level.
 RIGHT_SET_TWIN = {
     "R_RED": "RED", "R_GRN": "GRN", "R_BLU": "BLU", "R_CYN": "CYN",
     "R_GRN2": "GRN", "R_MAG": "MAG", "R_YEL": "YEL", "R_MAG2": "MAG",
@@ -283,7 +283,7 @@ IDEAL_PICTURE_BOX_CORNERS = [
     (IDEAL_PICTURE_BOX["right"], IDEAL_PICTURE_BOX["bottom"]),  # BR
 ]
 # The picture's left and right limits are blanking edges, not grid
-# lines: the signal rises from blanking to the grey background over about
+# lines: the signal rises from blanking to the gray background over about
 # 3 px, with its 50% points here. They are 714.0 px apart: the 52.9 us
 # NTSC active line. (Grid lines 0 and 12 of the grid model coincide with
 # these edges to within 0.2 px but are not drawn as lines.)
@@ -298,7 +298,7 @@ CHART_BOX = {"left": ACTIVE_LEFT_X, "top": GRID_Y0,
 # REGISTRATION LANDMARK CATALOG
 # =====================================================================
 #
-# Black grid intersections on the grey background, away from the tartan,
+# Black grid intersections on the gray background, away from the tartan,
 # the moving zone plate, the merged text boxes and the row-2 bursts (the
 # former L1 and L3 at lines 4 and 8 had a burst inside their search
 # window, and L15 and L16 on line 1 had the big circle's arc in theirs).
@@ -345,7 +345,7 @@ def _make_triangle(rid, orientation, x_center, edge, polarity="dark",
     """Build a triangle entry. `edge` is the chart edge it marks
     ('top' or 'bottom'); the back edge sits `back_inset` lines inside
     that edge; the apex sits at the edge. `polarity` is 'dark' (black
-    arrow on the grey background) or 'light' (white arrow in a black
+    arrow on the gray background) or 'light' (white arrow in a black
     box, as on the DVD variant)."""
     back_inset = _BACK_INSET if back_inset is None else back_inset
     base_half = _BASE_HALF if base_half is None else base_half
@@ -388,7 +388,7 @@ BOUNDARY_TRIANGLES = [
 # CHART VARIANTS
 # =====================================================================
 #
-# "standard": the chart as the TPG generates it (all analogue captures).
+# "standard": the chart as the TPG generates it (all analog captures).
 # "dvd":      the digitally stored "525 D1" chart. Its content is the
 #             same except that the boundary arrows are white, each inside
 #             a black box about 21.6 px wide; they still point at chart
@@ -398,7 +398,7 @@ BOUNDARY_TRIANGLES = [
 
 CHART_VARIANTS = ("standard", "dvd")
 
-DVD_ARROW_BOX_HALF_WIDTH = 10.8     # px either side of the arrow centre
+DVD_ARROW_BOX_HALF_WIDTH = 10.8     # px either side of the arrow center
 DVD_ARROW_BACK_INSET_TOP = 14       # arrow base on row 14 (box to row 15)
 DVD_ARROW_BACK_INSET_BOTTOM = 14    # arrow base on row 471
 DVD_ARROW_BASE_HALF = 8
@@ -449,7 +449,7 @@ REGISTRATION_CROSS = {
 # BLACK CIRCLE (Stage 2)
 # =====================================================================
 #
-# Black ring centred on the picture, drawn with the NTSC 10:11 pixel
+# Black ring centered on the picture, drawn with the NTSC 10:11 pixel
 # aspect ratio: in raster coords it is an ellipse with vertical semi-axis
 # 241.6 lines and horizontal semi-axis 266.1 px. At the top and bottom it
 # runs into the chart's border lines.
@@ -462,7 +462,7 @@ NTSC_PAR_X_OVER_Y = 11.0 / 10.0
 BLACK_CIRCLE = {
     "id": "BC",
     "kind": "black_circle",
-    "ideal_cx": 359.19,              # grid_x(6): the chart's centre line
+    "ideal_cx": 359.19,              # grid_x(6): the chart's center line
     "ideal_cy": 242.5,               # midway between rows 242 and 243
     "expected_radius_px": 241.6,     # vertical semi-axis, lines
     "ring_thickness_px": 3,
@@ -483,7 +483,7 @@ BLACK_CIRCLE = {
 # chart is the PAL one stretched to the longer NTSC line, so they come
 # out at 4.36 and 4.22 MHz. The diagonal bursts are 300 and 400 TVL along
 # their normal; their horizontal components are 2.66 and 3.56 MHz, the
-# latter at the colour subcarrier by design.
+# latter at the color subcarrier by design.
 
 _BURST_INSET_X = 5.0
 _BURST_INSET_Y = 4.0
@@ -512,7 +512,7 @@ def _diag(tvl, sign):
 _D300 = _diag(300, -1)
 _D400 = _diag(400, +1)
 
-# phase_deg: phase of the sinusoid at the centre of the extent (0 = white),
+# phase_deg: phase of the sinusoid at the center of the extent (0 = white),
 # measured on the reference captures so the synthesized chart lines up
 # with a real one stripe for stripe.
 _BURST_RAW = [
@@ -540,7 +540,7 @@ _BURST_RAW = [
 ]
 
 # Continuous frequency wedge in column 10: a fan of 5 cycles, white
-# stripe at its centre, whose frequency rises linearly down the picture
+# stripe at its center, whose frequency rises linearly down the picture
 # from 1.5 MHz to 5.5 MHz (S&W description; 0.38% lower as captured).
 # It occupies rows 135..351 and crosses the grid lines at rows 161.5,
 # 215.5, 269.5 and 323.5, which the chart uses as tick marks for the
@@ -595,9 +595,9 @@ _WEDGE_SEGMENTS = [
     ("WEDGE_5MHz", 5.0),
 ]
 
-# Row-9 colour bursts: 75% red/cyan at 1.0 and 1.5 MHz, 75% blue/yellow
+# Row-9 color bursts: 75% red/cyan at 1.0 and 1.5 MHz, 75% blue/yellow
 # at 0.5 MHz (0.996, 1.494 and 0.498 MHz as captured). The first-named
-# colour is at the centre of each burst.
+# color is at the center of each burst.
 _CHROMA_BURST_RAW = [
     ("YC_BURST_1p0MHZ", 0.9956, (254.6, 436.5, 288.4, 459.5), "red_cyan"),
     ("YC_BURST_0p5MHZ", 0.4978, (328.3, 436.5, 394.5, 459.5), "blue_yellow"),
@@ -653,7 +653,7 @@ BURST_REGIONS = (
 #
 # Three steps at 33%, 66% and 100% in one bar spanning x = 11.4..161.1,
 # rows 440..477; and a 100% red block at x = 562.6..707.2 over the same
-# rows. The steps are magenta (R = B = level, G = 0) on the analogue
+# rows. The steps are magenta (R = B = level, G = 0) on the analog
 # chart and blue (B = level) on the DVD chart. The region ids name the
 # positions and are the same for both.
 
@@ -679,12 +679,12 @@ def _build_chroma_staircase_regions(variant="standard"):
         extent = (xl, ROW9_BLOCK_ROWS[0], xr, ROW9_BLOCK_ROWS[1])
         box = int_box(extent, 9.0, 9.0)
         rgb = (0.0, 0.0, level) if variant == "dvd" else (level, 0.0, level)
-        colour = "blue" if variant == "dvd" else "magenta"
+        color = "blue" if variant == "dvd" else "magenta"
         y10, u10, v10 = rgb_norm_to_yuv10(*rgb)
         out.append({
             "id":          rid,
-            "name":        f"{colour}_{int(round(level * 100))}",
-            "colour":      colour,
+            "name":        f"{color}_{int(round(level * 100))}",
+            "color":      color,
             "level":       float(level),
             "ideal_rgb":   rgb,
             "ideal_yuv10": (y10, u10, v10),
@@ -714,7 +714,7 @@ def chroma_staircase_regions(variant: str = "standard"):
 # VERTICAL FREQUENCY-RESPONSE BURSTS (cells 4..6, col 1)
 # =====================================================================
 #
-# Near-horizontal stripe bursts labelled "TVL 100" (and 200, 300). Each
+# Near-horizontal stripe bursts labeled "TVL 100" (and 200, 300). Each
 # is an N-TVL sinusoid tilted 5.15 degrees, so its vertical component is
 # cos(5.15 deg) of N / (2 * 486) cycles per line. They probe vertical
 # resolution: scan converters, vertical enhancers and deinterlacers.
@@ -747,7 +747,7 @@ VERTICAL_BURST_REGIONS = [
 #
 # Three boxes, each x = 132.0..170.1 and 36 lines tall:
 #   white box: 93.75% field, two black bars, 100% patch between them;
-#   grey box:  35% field;
+#   gray box:  35% field;
 #   black box: 7.5% field (NTSC setup level), two white bars, 0% patch.
 # The near-white pair (93.75 / 100) and the near-black pair (7.5 / 0)
 # are the chart's clipping detectors: a pipeline that clips white or
@@ -759,7 +759,7 @@ PLUGE_INNER_X = (144.5, 157.5)       # 13 px; the field shows between it and the
 PLUGE_LEVELS = {
     "white_outer": BLACK_Y10 + 0.9375 * Y_RANGE,   # 885.25
     "white_inner": float(WHITE_Y10),               # 940
-    "grey":        BLACK_Y10 + 0.35 * Y_RANGE,     # 370.6
+    "gray":        BLACK_Y10 + 0.35 * Y_RANGE,     # 370.6
     "black_outer": BLACK_Y10 + 0.075 * Y_RANGE,    # 129.7
     "black_inner": float(BLACK_Y10),               # 64
 }
@@ -800,9 +800,9 @@ def _pluge_regions():
         })
     box = _pluge_box(5)
     out.append({
-        "id": "PLUGE_GREY",
+        "id": "PLUGE_GRAY",
         "extent": box,
-        "expected_y10": PLUGE_LEVELS["grey"],
+        "expected_y10": PLUGE_LEVELS["gray"],
         "sample_boxes": [(138, int(grid_y(4) + 0.5) + 13, 26, 28)],
     })
     return out
@@ -817,10 +817,10 @@ PLUGE_REGIONS = _pluge_regions()
 #
 #   (4,12): narrow white pulse on a black background.
 #   (5,12): narrow black pulse on a white background.
-#   (6,12): narrow white pulse on a 20% grey background.
+#   (6,12): narrow white pulse on a 20% gray background.
 #
-# Each pulse is sin^2-shaped, centred at x = 685.9. On white and on
-# grey it is 250 ns wide at half height (3.4 px), like the grid lines; on
+# Each pulse is sin^2-shaped, centered at x = 685.9. On white and on
+# gray it is 250 ns wide at half height (3.4 px), like the grid lines; on
 # black every source, the DVD version included, measures 205 ns (2.8 px).
 # The three backgrounds abut with no grid line between them and run
 # from x = 657.5 to 715.9.
@@ -840,7 +840,7 @@ _PULSE_RAW = [
      NTSC_PULSE_ON_BLACK_FWHM_PX),
     ("PULSE_BOW", "pulse_black_on_white", 5,   WHITE_Y10,         BLACK_Y10, -1,
      NTSC_PULSE_2T_FWHM_PX),
-    ("PULSE_WOG", "pulse_white_on_grey",  6,   GRAY_IDEAL_Y10[0], WHITE_Y10, +1,
+    ("PULSE_WOG", "pulse_white_on_gray",  6,   GRAY_IDEAL_Y10[0], WHITE_Y10, +1,
      NTSC_PULSE_2T_FWHM_PX),
 ]
 
@@ -855,7 +855,7 @@ PULSE_REGIONS = [
         "pulse_polarity":  int(pol),
         "pulse_center_xy": (PULSE_CENTER_X, int(grid_y(row - 1) + 0.5) + 27),
         "pulse_fwhm_px":   fwhm,
-        # Sample window: a horizontal strip centred on the pulse, 52 px
+        # Sample window: a horizontal strip centered on the pulse, 52 px
         # wide and 20 lines tall (averaged vertically for noise).
         "sample_strip":    {
             "x":      660,
@@ -868,9 +868,9 @@ PULSE_REGIONS = [
 ]
 
 
-# Vertical grid-line segments with plain grey for 25 px either side, as
+# Vertical grid-line segments with plain gray for 25 px either side, as
 # (grid line k, first row, last row). Every grid line is a black 2T
-# pulse on grey, so each segment is one more copy of the ringing test,
+# pulse on gray, so each segment is one more copy of the ringing test,
 # and unlike the pulses on black and on white neither side of it can be
 # clipped. Chosen on real captures and on the DVD version: most of the
 # grid has a label, a numeral or another pattern within that distance.
@@ -897,7 +897,7 @@ RINGING_GRID_SEGMENTS = [
 #        "near_white"  93.75 %
 #        "white"       100 %
 
-# Plain grey background, clear of text, the ring and the zone plate.
+# Plain gray background, clear of text, the ring and the zone plate.
 BACKGROUND_BOXES = [(200, 384, 130, 12), (380, 332, 140, 36)]
 
 
@@ -931,11 +931,11 @@ LUMA_LEVEL_POINTS = [
     {"id": "PULSE_WOG_BG", "pct": 20.0, "role": "mid",
      "expected_y10": float(GRAY_IDEAL_Y10[0]),
      "boxes": _pulse_background_boxes(_pulse("PULSE_WOG"))},
-    {"id": "PLUGE_GREY", "pct": 35.0, "role": "mid",
-     "expected_y10": _pluge("PLUGE_GREY")["expected_y10"],
-     "boxes": _pluge("PLUGE_GREY")["sample_boxes"]},
+    {"id": "PLUGE_GRAY", "pct": 35.0, "role": "mid",
+     "expected_y10": _pluge("PLUGE_GRAY")["expected_y10"],
+     "boxes": _pluge("PLUGE_GRAY")["sample_boxes"]},
     {"id": "BACKGROUND", "pct": 50.0, "role": "mid",
-     "expected_y10": float(GREY_BACKGROUND_Y10),
+     "expected_y10": float(GRAY_BACKGROUND_Y10),
      "boxes": BACKGROUND_BOXES},
     {"id": "PLUGE_WHITE_OUTER", "pct": 93.75, "role": "near_white",
      "expected_y10": _pluge("PLUGE_WHITE_OUTER")["expected_y10"],
@@ -959,7 +959,7 @@ CHROMA_CLIP_PROBES = ("RED_100", "MAG_100", "MAG_66")
 # 20 black/white spoke pairs (19 on the DVD chart) around (626.5, 404.5).
 # Like the big circle
 # it is drawn with the 10:11 pixel aspect ratio: 21 lines in vertical
-# radius, 23 px in horizontal radius, with a plain grey hub of about
+# radius, 23 px in horizontal radius, with a plain gray hub of about
 # 5 lines radius. Radii below are in LINES; multiply the horizontal
 # offset by NTSC_PAR_X_OVER_Y.
 #
@@ -978,7 +978,7 @@ RADIAL_WEDGE = {
     "sample_box":      (602, 383, 48, 44),
 }
 
-# The DVD chart's star has 19 spoke pairs where the analogue chart has 20.
+# The DVD chart's star has 19 spoke pairs where the analog chart has 20.
 RADIAL_WEDGE_DVD = {**RADIAL_WEDGE, "n_wedge_pairs": 19}
 
 
@@ -996,9 +996,9 @@ def radial_wedge(variant: str = "standard"):
 # =====================================================================
 #
 # A circular Fresnel zone plate (radius 0.15 picture heights, up to
-# 5.5 MHz / 429 TVL) centred at x = 269.4 that travels up and down
+# 5.5 MHz / 429 TVL) centered at x = 269.4 that travels up and down
 # between about y = 210 and y = 280. The right half of the central area
-# is plain grey.
+# is plain gray.
 
 ZONE_PLATE = {
     "center_x": 269.4,
@@ -1026,13 +1026,13 @@ def _burst_box(rid):
 
 _ARTIFACT_RAW = [
     # Hanging dots appear on the lines either side of a horizontal edge
-    # between two colours: here the top edge (y = 439.5) of the 100% red
+    # between two colors: here the top edge (y = 439.5) of the 100% red
     # block and of the 100% magenta step.
     ("HD_RED_TOP",           "hanging_dots",            (572, 436, 126, 8)),
     ("HD_MAGENTA_TOP",       "hanging_dots",            (114, 436, 40, 8)),
-    # Plain grey cell (2,1) directly below the tartan.
+    # Plain gray cell (2,1) directly below the tartan.
     ("DC_TARTAN_BELOW",      "dot_crawl",               (10,  64,  44,  40)),
-    # Cross-colour: luma-only patterns, so any chroma is decoder-made.
+    # Cross-color: luma-only patterns, so any chroma is decoder-made.
     ("XC_BURST_3p58",        "cross_color",             _burst_box("BURST_3p58")),
     ("XC_BURST_4p43",        "cross_color",             _burst_box("BURST_4p43")),
     ("XC_BURST_300TVL",      "cross_color",             _burst_box("BURST_300TVL_DIAG")),
@@ -1046,7 +1046,7 @@ _ARTIFACT_RAW = [
     ("XC_WEDGE_4MHz",        "cross_color",             _burst_box("WEDGE_4MHz")),
     ("XC_WEDGE_4p5MHz",      "cross_color",             _burst_box("WEDGE_4p5MHz")),
     ("XC_WEDGE_5MHz",        "cross_color",             _burst_box("WEDGE_5MHz")),
-    # Cross-luma inside flat saturated colour.
+    # Cross-luma inside flat saturated color.
     ("XL_RED_INTERIOR",      "cross_luma",              (600, 445, 60,  28)),
     ("XL_MAGENTA_INTERIOR",  "cross_luma",              (116, 445, 38,  28)),
     ("ZP_CHROMA_LEAK",       "zone_plate_chroma_leak",  ZONE_PLATE["travel_box"]),

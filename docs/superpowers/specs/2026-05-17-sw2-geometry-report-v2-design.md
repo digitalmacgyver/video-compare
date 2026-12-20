@@ -310,7 +310,7 @@ tp_report.py ──── per file ────► tp_measure.measure(...)
 collect N JSONs ──────────────► tp_compare.render_page ──► report.html
 ```
 
-## Backwards compatibility
+## Backward compatibility
 
 - Old `_stage2.json` files without the `geometry.derived.summary` block
   are rendered with a "summary missing — re-run tp_measure" note. They

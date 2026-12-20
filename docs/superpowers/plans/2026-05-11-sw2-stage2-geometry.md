@@ -99,7 +99,7 @@ Replace lines 177-203 of `tp_chart.py` (the `# REGISTRATION LANDMARK CATALOG` se
 # REGISTRATION LANDMARK CATALOG
 # =====================================================================
 #
-# Black grid intersections on the grey background. 12 anchors in the safe
+# Black grid intersections on the gray background. 12 anchors in the safe
 # interior of the chart (avoiding the tartan/gray strip on the upper-left,
 # the busy top of the chart, and the chart border).
 #
@@ -533,15 +533,15 @@ def test_synthesize_back_corners_of_each_triangle_are_black():
 
 
 def test_synthesize_no_stray_dark_outside_triangle_for_TL():
-    # 5 px above TL apex should be grey background (or otherwise non-triangle).
+    # 5 px above TL apex should be gray background (or otherwise non-triangle).
     Y, _, _ = tp_synthesize.synthesize(720, 486)
     tl = next(t for t in tp_chart.BOUNDARY_TRIANGLES if t["id"] == "TL")
     apex_y = tl["ideal_apex"][1]
-    # apex_up: above apex (y < apex_y) should be grey background.
-    # The apex is at y=3, so y=0..2 should be grey (above the triangle).
+    # apex_up: above apex (y < apex_y) should be gray background.
+    # The apex is at y=3, so y=0..2 should be gray (above the triangle).
     if apex_y >= 1:
-        # Pixel at (apex_x, apex_y - 1) -- 1 row above apex -- should be grey
-        # unless rendering bleed-over. Allow either grey or the upper-most row
+        # Pixel at (apex_x, apex_y - 1) -- 1 row above apex -- should be gray
+        # unless rendering bleed-over. Allow either gray or the upper-most row
         # if that's outside the triangle's drawn rows.
         pass  # apex is at y=3, so y=0,1,2 -- but those rows might intersect the
               # grid line at y=0 which is also black. Use y=2 column at apex_x:
@@ -568,7 +568,7 @@ In `tp_synthesize.py`, **delete** lines 92-108 (the entire `_draw_boundary_trian
 ```python
 def _fill_triangle_y(Y: np.ndarray, p1, p2, p3, y10: int = None) -> None:
     """Fill a triangle on the Y plane only (chroma not affected — boundary
-    triangles are black on the chroma-center-grey background).
+    triangles are black on the chroma-center-gray background).
 
     Uses cv2.fillPoly which handles the geometry. p1/p2/p3 are (x, y)
     integer coords."""
@@ -596,7 +596,7 @@ def synthesize(width: int = 720, height: int = 486) -> Tuple[np.ndarray, np.ndar
     """Build the ideal SW2 frame as (Y, U, V) uint16 planes (yuv422p10le)."""
     if width % 2 != 0:
         raise ValueError(f"width must be even for yuv422p; got {width}")
-    Y, U, V = _make_grey_planes(width, height)
+    Y, U, V = _make_gray_planes(width, height)
     _draw_grid(Y)
     _draw_tartan(Y, U, V)
     _draw_gray_strip(Y, U, V)
@@ -737,18 +737,18 @@ def test_synthesize_renders_black_circle_dark_ring_at_expected_radius():
             assert Y[y, x] == tp_chart.BLACK_Y10, \
                 f"ring sample angle={i} at ({x},{y}) not black"
     # 20 px outside the ring (at radius r+20) is OUTSIDE the picture for most
-    # angles; just confirm 20 px INSIDE the ring (r-20) is grey/background or
+    # angles; just confirm 20 px INSIDE the ring (r-20) is gray/background or
     # whatever-is-there (not the ring).
     x = int(round(cx + (r - 20) * math.cos(0)))
     y = int(round(cy + (r - 20) * math.sin(0)))
-    # At angle 0 (rightward), (cx+r-20, cy) should not be the ring; either grey
+    # At angle 0 (rightward), (cx+r-20, cy) should not be the ring; either gray
     # background or grid intersection. Assert not the ring (Y10 != 64 unless it
     # happens to land on a grid line — verify by checking it's not in any
     # grid-line position):
     assert (Y[y, x] != tp_chart.BLACK_Y10
             or x % 60 < 2 or x % 60 > 58
             or y % 54 < 2 or y % 54 > 52), \
-        "interior of circle should be grey (unless on a grid line)"
+        "interior of circle should be gray (unless on a grid line)"
 ```
 
 Append to TESTS.
@@ -969,7 +969,7 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 - Modify: `tp_fixtures.py`
 - Test:   `test_cases/test_tp_fixtures.py`
 
-`shift=(dx, dy)` translates the frame globally (with grey-background fill on the wraparound rows/cols) and updates every ground-truth position by `(dx, dy)`.
+`shift=(dx, dy)` translates the frame globally (with gray-background fill on the wraparound rows/cols) and updates every ground-truth position by `(dx, dy)`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -984,10 +984,10 @@ def test_fixture_shift_updates_ground_truth_and_frame():
     # Triangle TL back corner shifted by (5, 7).
     tl_bc1 = gt["triangles"]["TL"]["back_corner_1"]
     assert tl_bc1 == (55, 37)
-    # The first 7 rows are the grey-background fill from the shift.
-    assert (Y[:7, :] == tp_chart.GREY_BACKGROUND_Y10).all()
-    # The first 5 columns are the grey-background fill.
-    assert (Y[:, :5] == tp_chart.GREY_BACKGROUND_Y10).all()
+    # The first 7 rows are the gray-background fill from the shift.
+    assert (Y[:7, :] == tp_chart.GRAY_BACKGROUND_Y10).all()
+    # The first 5 columns are the gray-background fill.
+    assert (Y[:, :5] == tp_chart.GRAY_BACKGROUND_Y10).all()
 ```
 
 Append to TESTS.
@@ -1000,11 +1000,11 @@ Update `tp_fixtures.py`:
 
 ```python
 def _shift_planes(Y, U, V, dx, dy):
-    """Roll planes by (dx, dy) with grey-background fill on the exposed
+    """Roll planes by (dx, dy) with gray-background fill on the exposed
     rows/columns. dx is in Y-coords (full-rate); chroma dx is dx // 2 since
     yuv422p10le subsamples horizontally."""
-    grey_y = tp_chart.GREY_BACKGROUND_Y10
-    grey_c = tp_chart.CHROMA_CENTER
+    gray_y = tp_chart.GRAY_BACKGROUND_Y10
+    gray_c = tp_chart.CHROMA_CENTER
 
     def _shift(plane, dx_p, dy_p, fill):
         h, w = plane.shape
@@ -1016,9 +1016,9 @@ def _shift_planes(Y, U, V, dx, dy):
         out[dy0:dy0 + (sy1 - sy0), dx0:dx0 + (sx1 - sx0)] = plane[sy0:sy1, sx0:sx1]
         return out
 
-    Y = _shift(Y, dx, dy, grey_y)
-    U = _shift(U, dx // 2, dy, grey_c)
-    V = _shift(V, dx // 2, dy, grey_c)
+    Y = _shift(Y, dx, dy, gray_y)
+    U = _shift(U, dx // 2, dy, gray_c)
+    V = _shift(V, dx // 2, dy, gray_c)
     return Y, U, V
 
 
@@ -1071,7 +1071,7 @@ def synthesize_with_ground_truth(
 
 ```bash
 git add tp_fixtures.py test_cases/test_tp_fixtures.py
-git commit -m "feat(tp_fixtures): add shift support with grey-fill on exposed rows
+git commit -m "feat(tp_fixtures): add shift support with gray-fill on exposed rows
 
 Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 ```
@@ -1084,7 +1084,7 @@ Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>"
 - Modify: `tp_fixtures.py`
 - Test:   `test_cases/test_tp_fixtures.py`
 
-`rotation_deg=θ` rotates the frame about the picture center using `cv2.warpAffine` with grey-background fill, then rotates every ground-truth position analytically.
+`rotation_deg=θ` rotates the frame about the picture center using `cv2.warpAffine` with gray-background fill, then rotates every ground-truth position analytically.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1128,18 +1128,18 @@ def _rotation_matrix_about_center(theta_deg, cx=360.0, cy=243.0):
 
 def _rotate_planes(Y, U, V, theta_deg):
     import cv2
-    grey_y = int(tp_chart.GREY_BACKGROUND_Y10)
-    grey_c = int(tp_chart.CHROMA_CENTER)
+    gray_y = int(tp_chart.GRAY_BACKGROUND_Y10)
+    gray_c = int(tp_chart.CHROMA_CENTER)
     h, w = Y.shape
     M = _rotation_matrix_about_center(theta_deg, cx=w / 2.0, cy=h / 2.0)
     Y2 = cv2.warpAffine(Y, M, (w, h), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_y, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_y, flags=cv2.INTER_LINEAR)
     h2, w2 = U.shape
     Mc = _rotation_matrix_about_center(theta_deg, cx=w2 / 2.0, cy=h2 / 2.0)
     U2 = cv2.warpAffine(U, Mc, (w2, h2), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_c, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_c, flags=cv2.INTER_LINEAR)
     V2 = cv2.warpAffine(V, Mc, (w2, h2), borderMode=cv2.BORDER_CONSTANT,
-                        borderValue=grey_c, flags=cv2.INTER_LINEAR)
+                        borderValue=gray_c, flags=cv2.INTER_LINEAR)
     return Y2, U2, V2
 
 
@@ -1239,8 +1239,8 @@ def test_fixture_blur_softens_edges_but_preserves_truth():
     grid_x = 180
     assert Y[grid_y, grid_x] > tp_chart.BLACK_Y10
     # The blurred grid pixel should still be substantially darker than the
-    # grey background, just not full black.
-    assert Y[grid_y, grid_x] < tp_chart.GREY_BACKGROUND_Y10 - 50
+    # gray background, just not full black.
+    assert Y[grid_y, grid_x] < tp_chart.GRAY_BACKGROUND_Y10 - 50
 ```
 
 - [ ] **Step 2: Run; verify failure**
@@ -1518,7 +1518,7 @@ def _grid_intersection_impl(Y, ideal_x, ideal_y, search_window_px):
     win = Y[y0:y1, x0:x1].astype(np.float32)
     if win.size == 0:
         return None
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
+    threshold = 0.3 * tp_chart.GRAY_BACKGROUND_Y10
     dark_mask = win < threshold
     dark_count = int(dark_mask.sum())
     if dark_count < 4:
@@ -1682,7 +1682,7 @@ def _detect_boundary_triangle(Y, fid):
 
     Algorithm:
       1. Crop a search window centered on the ideal back_midpoint.
-      2. Threshold dark pixels: Y10 < 0.3 * GREY_BACKGROUND_Y10.
+      2. Threshold dark pixels: Y10 < 0.3 * GRAY_BACKGROUND_Y10.
       3. Reject if dark_count < 50.
       4. Find the back edge based on orientation:
            apex_up    -> back row = bottom-most row containing dark pixels
@@ -1708,7 +1708,7 @@ def _detect_boundary_triangle(Y, fid):
     if win.size == 0:
         return None
 
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
+    threshold = 0.3 * tp_chart.GRAY_BACKGROUND_Y10
     dark_mask = win < threshold
     dark_count = int(dark_mask.sum())
     if dark_count < 50:
@@ -2058,7 +2058,7 @@ def _detect_black_circle(Y, fid):
     dist = np.sqrt((xx - cx_ideal) ** 2 + (yy - cy_ideal) ** 2)
     annulus = (dist >= (r_ideal - band)) & (dist <= (r_ideal + band))
     # Threshold dark pixels within annulus.
-    threshold = 0.3 * tp_chart.GREY_BACKGROUND_Y10
+    threshold = 0.3 * tp_chart.GRAY_BACKGROUND_Y10
     dark = (Y < threshold) & annulus
     dark_count = int(dark.sum())
     if dark_count < 100:
@@ -3178,7 +3178,7 @@ python tp_compare.py \
 Open the HTML and verify:
 
 - **Geometry section appears** between registration summary and tartan deltas.
-- **dvdrip**: shows top + bottom edges clipped by ~3 px each (the DVD master drops 6 lines, the padding-from-480 step adds them back as grey rows, and the boundary triangle apex_inferred values should fall outside or near the edge of the captured frame's content rows).
+- **dvdrip**: shows top + bottom edges clipped by ~3 px each (the DVD master drops 6 lines, the padding-from-480 step adds them back as gray rows, and the boundary triangle apex_inferred values should fall outside or near the edge of the captured frame's content rows).
 - **snellhd / snellld**: no clipping detected. All 4 triangles' apex_visible == True.
 - **Refit benefit**: inlier count should now be substantially higher than the Stage 1 4/8 — expect ~11/12 grids surviving + ~8 triangle back corners + 1 cross = ~20 anchors total.
 - **Refit residuals**: mean_residual should be < 1 px on all three captures (vs the Stage 1 ~1.5-2 px).

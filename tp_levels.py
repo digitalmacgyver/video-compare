@@ -26,8 +26,8 @@ So this module answers, in order:
                   levels above 103.8% would be lost where a unity-gain
                   pipeline passes 109%.
 
-  3. Normalised values: every colour with the fitted luma gain / black
-     level and chroma gain / hue removed, so that the colour-accuracy
+  3. Normalized values: every color with the fitted luma gain / black
+     level and chroma gain / hue removed, so that the color-accuracy
      figures downstream do not count the same level error again.
 
 Source levels are in percent of the nominal range: 0% is reference black
@@ -44,8 +44,8 @@ import tp_chart
 
 BLACK = float(tp_chart.BLACK_Y10)            # 64
 RANGE = float(tp_chart.Y_RANGE)              # 876
-CENTRE = float(tp_chart.CHROMA_CENTER)       # 512
-CHROMA_FULL = 448.0                          # 100% colour excursion (64..960)
+CENTER = float(tp_chart.CHROMA_CENTER)       # 512
+CHROMA_FULL = 448.0                          # 100% color excursion (64..960)
 HARD_MIN, HARD_MAX = 4.0, 1019.0             # legal 10-bit video codes
 
 # A capture is "clipping" at an end when the clip-detector pair there has
@@ -61,7 +61,7 @@ SHORTFALL_COMPRESSED_PCT = 1.5
 HEADROOM_NOTE_PCT = 2.0
 # A chroma component is pinned when it sits this close to the most
 # extreme value its plane reaches, and clipped when the fitted gain puts
-# it further beyond than this share of a 100% colour.
+# it further beyond than this share of a 100% color.
 PINNED_CODES = 6.0
 CHROMA_SHORTFALL_CLIPPING_PCT = 3.0
 # Extremes are read this far inside the usable picture, clear of the
@@ -151,7 +151,7 @@ def _role_mean(points, role) -> Optional[float]:
     return float(np.mean(vals)) if vals else None
 
 
-def analyse_luma(points: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def analyze_luma(points: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Fit the luma transfer line through the mid-range references and
     describe the capture's levels as delivered."""
     mid = [p for p in points if p["role"] == "mid" and p["measured_y10"] is not None]
@@ -238,7 +238,7 @@ def _luma_extremes(frames, raster) -> Tuple[Optional[int], Optional[int]]:
     return int(present[0]), int(present[-1])
 
 
-def analyse_luma_clipping(points, luma, frames, raster) -> Dict[str, Any]:
+def analyze_luma_clipping(points, luma, frames, raster) -> Dict[str, Any]:
     gain, black = luma["gain"], luma["black_code"]
     span = max(gain * RANGE, 1.0)
     by = {p["id"]: p for p in points}
@@ -387,11 +387,11 @@ def _fit_complex_gain(rows) -> Tuple[float, float]:
     return float(sol[0]), float(sol[1])
 
 
-def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
-    """Chroma gain and hue from the 75% colours, and whether chroma is
+def analyze_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
+    """Chroma gain and hue from the 75% colors, and whether chroma is
     being clipped.
 
-    colors: the combined colour results; probes: saturated patches
+    colors: the combined color results; probes: saturated patches
     ({"id", "ideal_yuv10", "measured_yuv10"}) used only as clip detectors.
 
     A component (U or V of one patch) is clipped when it sits on the most
@@ -416,11 +416,11 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
 
     comps = []      # one per patch component
     for pid, ideal, meas, fit in patches:
-        du, dv = ideal[1] - CENTRE, ideal[2] - CENTRE
-        for which, m in (("u", meas[1] - CENTRE), ("v", meas[2] - CENTRE)):
+        du, dv = ideal[1] - CENTER, ideal[2] - CENTER
+        for which, m in (("u", meas[1] - CENTER), ("v", meas[2] - CENTER)):
             comps.append({"id": pid, "plane": which, "du": du, "dv": dv,
                           "measured": m, "fit": fit, "excluded": False,
-                          "pinned": at_extreme(m + CENTRE, which, m > 0)})
+                          "pinned": at_extreme(m + CENTER, which, m > 0)})
 
     a = b = None
     for _ in range(4):
@@ -463,7 +463,7 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
         ex = extremes[which]
         entry = {}
         for end, positive, hard in (("low", False, HARD_MIN), ("high", True, HARD_MAX)):
-            here = [c["measured"] + CENTRE for c in clipped
+            here = [c["measured"] + CENTER for c in clipped
                     if c["plane"] == which and (c["measured"] > 0) == positive]
             if here:
                 code, how = float(np.mean(here)), "clipped patch"
@@ -476,7 +476,7 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
                 code, how = hard, None
             observed = observed or how is not None
             entry[end] = {"code": code, "evidence": how}
-            dists.append(abs(code - CENTRE))
+            dists.append(abs(code - CENTER))
         entry["lowest_seen"] = ex["lowest_seen"]
         entry["highest_seen"] = ex["highest_seen"]
         limits[which] = entry
@@ -487,14 +487,14 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
         names = sorted({c["id"] for c in clipped})
         worst = max(clipped, key=lambda c: c["shortfall_pct"])
         alert = (
-            f"chroma is clipped at code {worst['measured'] + CENTRE:.0f}: colour "
+            f"chroma is clipped at code {worst['measured'] + CENTER:.0f}: color "
             f"above {max_sat:.0f}% saturation is lost (seen on {', '.join(names)})")
     else:
         verdict = "none"
         alert = None
     note = None
     if verdict == "none" and max_sat < 100.0:
-        note = (f"no chart colour is clipped, but colour above {max_sat:.0f}% "
+        note = (f"no chart color is clipped, but color above {max_sat:.0f}% "
                 f"saturation would be")
     return {
         "gain": gain,
@@ -510,8 +510,8 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
             "max_saturation_pct": float(max_sat),
             "clipped_components": [
                 {"id": c["id"], "plane": c["plane"].upper(),
-                 "measured": c["measured"] + CENTRE,
-                 "predicted": c["predicted"] + CENTRE,
+                 "measured": c["measured"] + CENTER,
+                 "predicted": c["predicted"] + CENTER,
                  "shortfall_pct": c["shortfall_pct"]} for c in clipped],
             "alert": alert,
             "headroom_note": note,
@@ -521,11 +521,11 @@ def analyse_chroma(colors, probes, frames, raster) -> Optional[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------
-# normalisation
+# normalization
 # ---------------------------------------------------------------------
 
-def normalise_colors(colors, luma, chroma) -> List[Dict[str, Any]]:
-    """Each colour with the capture's fitted luma gain / black level and
+def normalize_colors(colors, luma, chroma) -> List[Dict[str, Any]]:
+    """Each color with the capture's fitted luma gain / black level and
     chroma gain / hue removed. What is left is error the global level
     settings do not explain."""
     out = []
@@ -534,21 +534,21 @@ def normalise_colors(colors, luma, chroma) -> List[Dict[str, Any]]:
     for c in colors or []:
         m = c.get("measured_yuv10")
         entry = {"id": c["id"], "name": c.get("name"), "status": c.get("status"),
-                 "ideal_yuv10": c["ideal_yuv10"], "normalised_yuv10": None,
-                 "delta_normalised_yuv10": None, "vector_error_pct": None,
+                 "ideal_yuv10": c["ideal_yuv10"], "normalized_yuv10": None,
+                 "delta_normalized_yuv10": None, "vector_error_pct": None,
                  "luma_error_pct": None}
         if m is not None and c.get("status") in ("ok", "partial") and luma and den > 0:
             yn = BLACK + (m[0] - luma["black_code"]) / luma["gain"]
-            du, dv = m[1] - CENTRE, m[2] - CENTRE
+            du, dv = m[1] - CENTER, m[2] - CENTER
             # divide by the complex gain
             un = (du * a + dv * b) / den
             vn = (dv * a - du * b) / den
-            norm = [yn, un + CENTRE, vn + CENTRE]
+            norm = [yn, un + CENTER, vn + CENTER]
             ideal = c["ideal_yuv10"]
             delta = [norm[i] - ideal[i] for i in range(3)]
             entry.update({
-                "normalised_yuv10": norm,
-                "delta_normalised_yuv10": delta,
+                "normalized_yuv10": norm,
+                "delta_normalized_yuv10": delta,
                 "vector_error_pct": math.hypot(delta[1], delta[2]) / CHROMA_FULL * 100.0,
                 "luma_error_pct": delta[0] / RANGE * 100.0,
             })
@@ -580,25 +580,25 @@ def _probe_patches(frames, affine, raster, variant="standard") -> List[Dict[str,
     return out
 
 
-def analyse(frames, affine, raster, colors, gray_levels,
+def analyze(frames, affine, raster, colors, gray_levels,
             variant: str = "standard") -> Dict[str, Any]:
     """The levels block of a measurement: see the module docstring."""
     points = _gray_points(gray_levels) + sample_level_points(frames, affine, raster)
     points.sort(key=lambda p: p["pct"])
-    luma = analyse_luma(points)
+    luma = analyze_luma(points)
     result: Dict[str, Any] = {
         "points": points, "luma": luma, "clipping": None, "chroma": None,
-        "colors_normalised": [], "alerts": [], "headroom_notes": [],
+        "colors_normalized": [], "alerts": [], "headroom_notes": [],
         "risk_direction": [],
     }
     if luma is None:
         return result
-    clipping = analyse_luma_clipping(points, luma, frames, raster)
+    clipping = analyze_luma_clipping(points, luma, frames, raster)
     probes = _probe_patches(frames, affine, raster, variant)
-    chroma = analyse_chroma(colors, probes, frames, raster)
+    chroma = analyze_chroma(colors, probes, frames, raster)
     result["clipping"] = clipping
     result["chroma_probes"] = probes
-    result["colors_normalised"] = normalise_colors(colors, luma, chroma)
+    result["colors_normalized"] = normalize_colors(colors, luma, chroma)
     if chroma is not None:
         clipping["chroma"] = chroma.pop("clipping")
         chroma.pop("_complex")
@@ -630,7 +630,7 @@ def _main():
     args = ap.parse_args()
     data = tp_measure.measure(args.capture, args.frame)
     lv = data["levels"]
-    lv = {k: v for k, v in lv.items() if k not in ("points", "colors_normalised")}
+    lv = {k: v for k, v in lv.items() if k not in ("points", "colors_normalized")}
     print(json.dumps(lv, indent=2, default=float))
 
 

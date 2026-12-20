@@ -1,6 +1,6 @@
 """Y/C separation of an SW2 capture: what a composite decoder leaves behind.
 
-measure_yc() reports cross-colour, luma lost near the subcarrier and
+measure_yc() reports cross-color, luma lost near the subcarrier and
 subcarrier left in luma, each relative to the capture's own levels.
 tp_classify turns the result into a guess at the decoder type.
 """
@@ -17,29 +17,29 @@ import tp_chart
 # A composite decoder has to split one signal back into luma and chroma,
 # and every way of doing it leaves a signature on this chart:
 #
-#   cross-colour   luma detail near the subcarrier decoded as colour.
-#                  Measured where the chart has no colour at all: the
+#   cross-color   luma detail near the subcarrier decoded as color.
+#                  Measured where the chart has no color at all: the
 #                  diagonal and vertical-stripe bursts, the radial wedge
-#                  (all static) and the travelling zone plate (moving).
+#                  (all static) and the traveling zone plate (moving).
 #   luma loss      the same detail missing from luma: the diagonal bursts
 #                  and any notch in the wedge response near 3.58 MHz.
-#   cross-luma     subcarrier left in luma: inside flat saturated colour
+#   cross-luma     subcarrier left in luma: inside flat saturated color
 #                  (dot crawl) and on the lines either side of a
-#                  horizontal colour edge (hanging dots).
+#                  horizontal color edge (hanging dots).
 #
 # Static against moving matters: a frame (3D) comb is clean on a still
 # picture and falls back to something simpler where the picture moves.
 #
 # Everything is relative to the capture's own levels: chroma as a
-# percentage of a 100% colour (448 codes x fitted chroma gain), luma as a
+# percentage of a 100% color (448 codes x fitted chroma gain), luma as a
 # percentage of the black-to-white span. Chroma noise is measured on
-# plain grey and reported as the floor.
+# plain gray and reported as the floor.
 
 FSC_MHZ = 3.579545
 CHROMA_FULL_CODES = 448.0
-ZP_DISC_FRACTION = 0.9          # share of the disc radius that is measured
-ZP_MIN_ACTIVITY_PCT = 5.0       # luma std (% of span) that says the disc is there
-ZP_MOVING_LINES = 1.0           # centre travel that counts as motion
+ZP_DISK_FRACTION = 0.9          # share of the disk radius that is measured
+ZP_MIN_ACTIVITY_PCT = 5.0       # luma std (% of span) that says the disk is there
+ZP_MOVING_LINES = 1.0           # center travel that counts as motion
 NOTCH_BAND_MHZ = (3.2, 4.0)
 NOTCH_SHOULDERS_MHZ = ((2.7, 3.1), (4.1, 4.5))
 
@@ -80,7 +80,7 @@ def _chroma_rms_window(U, V, win):
 
 
 def _chroma_pct(frames, box, affine, raster, chroma_full):
-    """Chroma RMS in a box as a percentage of a 100% colour, averaged
+    """Chroma RMS in a box as a percentage of a 100% color, averaged
     over the frames. Returns (pct, status)."""
     win, cover = _usable_window(box, affine, raster)
     if win is None or cover < 0.5:
@@ -121,11 +121,11 @@ def _box_of(region_id):
 
 
 def measure_zone_plate_chroma(frames, affine, raster, span, chroma_full):
-    """Cross-colour on the travelling zone plate.
+    """Cross-color on the traveling zone plate.
 
-    The disc is found in every frame from where the luma is busy, and
+    The disk is found in every frame from where the luma is busy, and
     chroma is read inside it, so the figure does not depend on where the
-    disc happens to be or on how much plain grey surrounds it."""
+    disk happens to be or on how much plain gray surrounds it."""
     zp = tp_chart.ZONE_PLATE
     out = {"status": "ok", "chroma_pct": None, "moving": None,
            "travel_lines": None, "center_y": [], "per_frame_pct": []}
@@ -142,10 +142,10 @@ def measure_zone_plate_chroma(frames, affine, raster, span, chroma_full):
         if act.sum() <= 0:
             continue
         cy = float((act * np.arange(y0, y1)).sum() / act.sum())
-        inside = (((xx - cx) / (ZP_DISC_FRACTION * zp["radius_x_px"])) ** 2
-                  + ((yy - cy) / (ZP_DISC_FRACTION * zp["radius_y_lines"])) ** 2) <= 1.0
+        inside = (((xx - cx) / (ZP_DISK_FRACTION * zp["radius_x_px"])) ** 2
+                  + ((yy - cy) / (ZP_DISK_FRACTION * zp["radius_y_lines"])) ** 2) <= 1.0
         if lum[inside].std() / span * 100.0 < ZP_MIN_ACTIVITY_PCT:
-            continue                                  # no disc in this frame
+            continue                                  # no disk in this frame
         c0, c1 = x0 // 2, x0 // 2 + (x1 - x0) // 2
         du = np.repeat(U[y0:y1, c0:c1].astype(np.float64), 2, axis=1) \
             - tp_chart.CHROMA_CENTER
@@ -207,12 +207,12 @@ def measure_yc(frames, affine, raster=None, span=None, chroma_gain=None,
         "chroma_full_codes": float(chroma_full),
     }
 
-    # ---- chroma noise floor, on plain grey ----
+    # ---- chroma noise floor, on plain gray ----
     floor, _ = _chroma_pct(frames, tp_chart.BACKGROUND_BOXES[1], affine, raster,
                            chroma_full)
     floor = floor or 0.0
 
-    # ---- cross-colour, static ----
+    # ---- cross-color, static ----
     regions = []
     for key, label, rid, pattern in _STATIC_XC_REGIONS:
         pct, status = _chroma_pct(frames, _box_of(rid), affine, raster, chroma_full)

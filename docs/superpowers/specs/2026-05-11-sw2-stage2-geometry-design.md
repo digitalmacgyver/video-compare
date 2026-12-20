@@ -298,7 +298,7 @@ apex_inferred, apex_detected, confidence}` or None.
 **Algorithm**:
 1. Crop the search window centered on the **ideal back-midpoint** (not
    apex — the back is what we expect to find present in any capture).
-2. Threshold dark pixels: Y10 < 0.3 × `GREY_BACKGROUND_Y10` (≈ 150).
+2. Threshold dark pixels: Y10 < 0.3 × `GRAY_BACKGROUND_Y10` (≈ 150).
 3. Reject if dark_count < 50 (window contains no plausible triangle).
 4. Based on `fid['orientation']` (one of `apex_up`, `apex_down`,
    `apex_left`, `apex_right`), identify the "back" edge of the dark

@@ -133,7 +133,7 @@
     "ideal_frame_md5": "32e9865a7d1a8d4558b0b0bffad8e9c0",
     "tp_chart_version": 2,
     "tool_version": "tp_measure 0.2",
-    "schema_version": 3
+    "schema_version": 4
   },
   "region_validity": {
     "YEL": {
@@ -427,7 +427,7 @@
       "coverage": 1.0,
       "reasons": []
     },
-    "PLUGE_GREY": {
+    "PLUGE_GRAY": {
       "status": "ok",
       "coverage": 1.0,
       "reasons": []
@@ -1640,7 +1640,7 @@
         "used_in_fit": true
       },
       {
-        "id": "PLUGE_GREY",
+        "id": "PLUGE_GRAY",
         "pct": 35.0,
         "role": "mid",
         "ideal_y10": 370.59999999999997,
@@ -1806,7 +1806,7 @@
       "fit_points": [
         "G1",
         "PULSE_WOG_BG",
-        "PLUGE_GREY",
+        "PLUGE_GRAY",
         "G2",
         "BACKGROUND",
         "G3",
@@ -1897,7 +1897,7 @@
         }
       }
     },
-    "colors_normalised": [
+    "colors_normalized": [
       {
         "id": "yellow",
         "name": "yellow_75",
@@ -1907,12 +1907,12 @@
           175.99999999999994,
           566.641940085592
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           648.9786765565811,
           176.65995838731203,
           565.4594766152339
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           2.87667655658106,
           0.6599583873120878,
           -1.182463470358016
@@ -1929,12 +1929,12 @@
           625.3905191873589,
           176.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           529.0622062723047,
           625.3350662268383,
           172.942103384015
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           4.50520627230469,
           -0.05545296052059712,
           -3.057896615984987
@@ -1951,12 +1951,12 @@
           848.0,
           457.358059914408
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           147.68585480815267,
           846.1601312842657,
           454.45892878322496
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           8.787854808152645,
           -1.8398687157342692,
           -2.899131131183026
@@ -1973,12 +1973,12 @@
           398.6094808126411,
           848.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           267.10423094172654,
           398.522242496015,
           847.4679065087536
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           6.661230941726558,
           -0.08723831662609882,
           -0.5320934912464281
@@ -1995,12 +1995,12 @@
           734.6094808126411,
           793.3580599144079
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           339.12880562962414,
           733.6232292615219,
           793.4800149904205
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           3.787805629624131,
           -0.9862515511191532,
           0.1219550760125685
@@ -2017,12 +2017,12 @@
           289.3905191873589,
           230.64194008559207
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           454.75899539451206,
           290.74989401918606,
           229.2852649825913
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           5.099995394512007,
           1.3593748318271537,
           -1.3566751030007822
@@ -3070,7 +3070,7 @@
       },
       {
         "id": "PULSE_WOG",
-        "kind": "pulse_white_on_grey",
+        "kind": "pulse_white_on_gray",
         "background_y10": 302.365,
         "peak_y10": 940.0,
         "amplitude_y10": 637.635,
@@ -3577,7 +3577,7 @@
   "decoder_class": {
     "decoder_class": "comb_3d",
     "label": "3D (frame) comb",
-    "detail": "clean on still patterns, colour on the moving zone plate",
+    "detail": "clean on still patterns, color on the moving zone plate",
     "confidence": 1.0,
     "evidence": {
       "rule_fired": "comb_3d_rule",

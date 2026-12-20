@@ -126,13 +126,13 @@ Each entry:
 Artifact kinds and what each measures:
 
 - `hanging_dots` — vertical-color-transition cross-luma. A thin (5 px tall) horizontal
-  strip immediately above/below a saturated chroma block. The baseline is the grey
+  strip immediately above/below a saturated chroma block. The baseline is the gray
   background (`Y10 ≈ 502`). Cross-luma from a line-comb decoder appears as a row
   of bright/dark dots at SC frequency.
   - `HD_RED_TOP`, `HD_RED_BOTTOM` — flanking the red 100% block in cells (9,10)–(9,12).
   - `HD_MAGENTA_TOP`, `HD_MAGENTA_BOTTOM` — flanking the magenta steps in (9,1)–(9,3).
 - `dot_crawl` — cross-color spreading away from a sharp chroma transition. Sample
-  a 5–8 px wide vertical strip in the grey region immediately to the side of a
+  a 5–8 px wide vertical strip in the gray region immediately to the side of a
   tartan vertical edge. Baseline chroma should be `(U, V) ≈ (512, 512)`.
   - `DC_TARTAN_EDGE_LEFT`, `DC_TARTAN_EDGE_RIGHT` — flanking the tartan in (1,1).
 - `cross_color` — chroma appearing inside black-and-white burst patterns where there
@@ -149,8 +149,8 @@ Artifact kinds and what each measures:
   between notch/simple decoders (high leak) and comb decoders (low leak).
   - `ZP_CHROMA_LEAK` — one region covering cells (3,4)–(6,9) i.e. a 360×216 px box
     centered on chart center. The zone-plate pattern itself only fills a circle of
-    radius 73 px (0.15 × picture height) inside that box; the rest is grey. We
-    integrate chroma over the whole box — grey-background pixels have near-zero
+    radius 73 px (0.15 × picture height) inside that box; the rest is gray. We
+    integrate chroma over the whole box — gray-background pixels have near-zero
     chroma and only dilute the mean rather than bias it.
 
 ## Measurement algorithms
@@ -231,7 +231,7 @@ Per-kind algorithm:
 - `hanging_dots`: extract the 5-row Y strip, subtract row mean, compute peak-to-peak
   Y modulation along x. Normalize by (`WHITE_Y10 − BLACK_Y10`) = 876.
 - `dot_crawl`: extract the chroma-side strip; compute RMS of `sqrt((U−512)² + (V−512)²)`.
-  This region should be uniformly grey-chroma; non-zero RMS = cross-color leakage.
+  This region should be uniformly gray-chroma; non-zero RMS = cross-color leakage.
 - `cross_color`: same `sqrt(ΔU² + ΔV²)` RMS over the entire burst box. The burst is
   black/white only — any chroma there is decoder cross-color.
 - `cross_luma`: extract the Y plane over a flat-color block, subtract mean, bandpass
@@ -341,7 +341,7 @@ Draw the new chart features so the synthesized ideal frame exercises Stage 3:
 - MHz-wedge segments at 3/4/5 MHz in col 10.
 - Saturated chroma blocks: red 100% (9,10–9,12), magenta steps (9,1–9,3).
 - The synthesized chart deliberately omits the moving zone plate (since the real
-  pattern is non-deterministic per frame). `ZP_CHROMA_LEAK` over the empty grey
+  pattern is non-deterministic per frame). `ZP_CHROMA_LEAK` over the empty gray
   region of the synthesized chart should yield `chroma_rms ≈ 0`,
   `chroma_present == False`.
 

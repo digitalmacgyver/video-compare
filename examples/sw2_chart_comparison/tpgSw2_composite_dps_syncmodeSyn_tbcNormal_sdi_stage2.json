@@ -133,7 +133,7 @@
     "ideal_frame_md5": "32e9865a7d1a8d4558b0b0bffad8e9c0",
     "tp_chart_version": 2,
     "tool_version": "tp_measure 0.2",
-    "schema_version": 3
+    "schema_version": 4
   },
   "region_validity": {
     "YEL": {
@@ -411,7 +411,7 @@
       "coverage": 1.0,
       "reasons": []
     },
-    "PLUGE_GREY": {
+    "PLUGE_GRAY": {
       "status": "ok",
       "coverage": 1.0,
       "reasons": []
@@ -1624,7 +1624,7 @@
         "used_in_fit": true
       },
       {
-        "id": "PLUGE_GREY",
+        "id": "PLUGE_GRAY",
         "pct": 35.0,
         "role": "mid",
         "ideal_y10": 370.59999999999997,
@@ -1790,7 +1790,7 @@
       "fit_points": [
         "G1",
         "PULSE_WOG_BG",
-        "PLUGE_GREY",
+        "PLUGE_GRAY",
         "G2",
         "BACKGROUND",
         "G3",
@@ -1879,7 +1879,7 @@
         }
       }
     },
-    "colors_normalised": [
+    "colors_normalized": [
       {
         "id": "yellow",
         "name": "yellow_75",
@@ -1889,12 +1889,12 @@
           175.99999999999994,
           566.641940085592
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           648.2404667548425,
           178.07361062468266,
           565.5689178379172
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           2.1384667548423977,
           2.073610624682715,
           -1.0730222476747713
@@ -1911,12 +1911,12 @@
           625.3905191873589,
           176.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           527.7584559821446,
           622.6604372336532,
           173.07912886055715
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           3.20145598214458,
           -2.730081953705735,
           -2.920871139442852
@@ -1933,12 +1933,12 @@
           848.0,
           457.358059914408
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           143.42468354363493,
           844.3230121259878,
           456.91606962296635
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           4.526683543634903,
           -3.676987874012184,
           -0.44199029144164115
@@ -1955,12 +1955,12 @@
           398.6094808126411,
           848.0
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           264.37117014935984,
           398.7948338721923,
           850.899661064956
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           3.9281701493598575,
           0.1853530595512325,
           2.8996610649560353
@@ -1977,12 +1977,12 @@
           734.6094808126411,
           793.3580599144079
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           338.69977912721345,
           733.2218623659398,
           795.4062182942927
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           3.358779127213438,
           -1.3876184467012536,
           2.0481583798847396
@@ -1999,12 +1999,12 @@
           289.3905191873589,
           230.64194008559207
         ],
-        "normalised_yuv10": [
+        "normalized_yuv10": [
           453.2234551572048,
           291.2194609021766,
           228.9311780246768
         ],
-        "delta_normalised_yuv10": [
+        "delta_normalized_yuv10": [
           3.5644551572047476,
           1.828941714817688,
           -1.7107620609152718
@@ -3045,7 +3045,7 @@
       },
       {
         "id": "PULSE_WOG",
-        "kind": "pulse_white_on_grey",
+        "kind": "pulse_white_on_gray",
         "background_y10": 238.66000000000003,
         "peak_y10": 925.5399999999997,
         "amplitude_y10": 686.8799999999997,
@@ -3555,7 +3555,7 @@
   "decoder_class": {
     "decoder_class": "comb_2d",
     "label": "2D (line) comb",
-    "detail": "hanging dots on horizontal colour edges: a plain line comb",
+    "detail": "hanging dots on horizontal color edges: a plain line comb",
     "confidence": 1.0,
     "evidence": {
       "rule_fired": "comb_2d_rule",

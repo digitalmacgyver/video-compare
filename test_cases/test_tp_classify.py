@@ -68,7 +68,7 @@ def test_clean_still_patterns_without_a_moving_one_are_not_guessed():
 
 
 def test_one_failed_term_does_not_veto_a_rule():
-    """A line comb with some colour on a vertical burst as well is still
+    """A line comb with some color on a vertical burst as well is still
     a line comb, with less confidence. (The old geometric mean with its
     clamp gave 0.01 and 'undetermined'.)"""
     out = _cls(diag=93.0, vert=6.0, moving=39.0, diag_loss=-24.0)
@@ -86,7 +86,7 @@ def test_ambiguous_measurements_are_undetermined():
 
 
 def test_noise_floor_is_taken_off_before_judging():
-    """0.8% chroma everywhere is this capture's noise, not cross-colour."""
+    """0.8% chroma everywhere is this capture's noise, not cross-color."""
     noisy = _cls(diag=4.0, vert=4.0, floor=3.8, moving=30.0)
     assert noisy["decoder_class"] == "comb_3d"
     m = noisy["evidence"]["contributing_metrics"]
