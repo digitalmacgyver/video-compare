@@ -568,6 +568,15 @@ def capture_notes(c: Dict[str, Any]) -> List[str]:
     yc = c.get("yc_separation") or {}
     if yc and not yc.get("applicable", True):
         notes.append(f"Y/C separation not applicable: {yc.get('reason') or 'not a composite source'}")
+    colors = c.get("colors") or []
+    if isinstance(colors, list) and colors and not any(
+            p.get("status") == "ok" for p in colors):
+        why = "none of the color patches is uniform"
+        dots = _g(yc, "cross_luma", "flat_color_pct")
+        if dots is not None and dots >= 5:
+            why += (f"; subcarrier left in luma on flat color is {dots:.0f}% of range, "
+                    "a dot pattern over every colored area")
+        notes.append(f"color gain, hue and error not measured: {why}")
     lost = [k for k, v in (c.get("region_validity") or {}).items()
             if v.get("status") in ("out_of_frame", "contaminated")]
     if lost:

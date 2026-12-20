@@ -386,6 +386,29 @@ def test_capture_names_are_read_into_their_fields():
     assert "None" not in _section(html, "appendix")
 
 
+def test_a_capture_whose_color_could_not_be_measured_says_so():
+    """Dashes alone in the color columns do not say why, and the capture
+    is not placed in them, which flatters its Rank."""
+    clean = _cap("a")
+    assert not any("not measured" in n for n in tp_compare.capture_notes(clean))
+    dotted = _cap("b")
+    for patch in dotted["colors"]:
+        patch.update({"status": "contaminated", "measured_yuv10": None})
+    dotted["yc_separation"]["cross_luma"]["flat_color_pct"] = 112.6
+    notes = tp_compare.capture_notes(dotted)
+    assert any(n.startswith("color gain, hue and error not measured: none of the color "
+                            "patches is uniform; subcarrier left in luma on flat color is "
+                            "113% of range") for n in notes), notes
+    dotted["yc_separation"]["cross_luma"]["flat_color_pct"] = 0.2      # some other cause
+    notes = tp_compare.capture_notes(dotted)
+    assert "color gain, hue and error not measured: none of the color patches is uniform" in notes
+    one = _cap("c")
+    one["colors"][0].update({"status": "contaminated", "measured_yuv10": None})
+    assert not any("color gain" in n for n in tp_compare.capture_notes(one))   # the rest serve
+    assert "color gain, hue and error not measured" in _section(
+        tp_compare.render_page([clean, dotted]), "glance")
+
+
 def test_file_names_that_break_the_convention_or_lack_a_partner_are_listed():
     C = tp_compare.check_capture_names
     good = ["tpgSw2_composite_Snell-IQ_sdi", "tpgSw2_svideo_Snell-IQ_sdi",
@@ -947,6 +970,7 @@ TESTS = [
     test_clipping_sorts_and_places_by_how_much_is_clipped,
     test_more_captures_than_colors_are_colored_by_how_the_signal_arrived,
     test_an_svideo_capture_is_not_given_a_decoder_guess,
+    test_a_capture_whose_color_could_not_be_measured_says_so,
     test_file_names_that_break_the_convention_or_lack_a_partner_are_listed,
     test_a_device_with_several_settings_is_numbered,
     test_names_are_escaped_in_html_and_in_the_chart_script,
