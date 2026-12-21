@@ -671,6 +671,37 @@ def _glance_cells(c: Dict[str, Any]) -> List[Tuple[str, Optional[float], Optiona
     ]
 
 
+# The at-a-glance columns by a name that stands on its own, in the order
+# _glance_cells gives them
+GLANCE_NAMES = (
+    "luma \u22126 dB point", "luma at 4.2 MHz", "luma gain", "black level", "clipping",
+    "cross-color, still", "cross-color, moving", "diagonal luma",
+    "color gain", "hue", "color error", "chroma \u22123 dB point", "Y/C delay",
+    "2T ringing", "vertical 300 TVL")
+
+
+def glance_places(captures: List[Dict[str, Any]]):
+    """Every capture's at-a-glance figures (see _glance_cells) and, for
+    each column, every capture's place in it (see ordinal_places)."""
+    table = [_glance_cells(c) for c in captures]
+    places = [ordinal_places([row[k][2] for row in table])
+              for k in range(len(table[0]) if table else 0)]
+    return table, places
+
+
+def glance_rank(places: List[List[Optional[int]]], i: int) -> Optional[float]:
+    """Capture i's Rank: the average of its places, over the columns it
+    is placed in."""
+    mine = [column[i] for column in places if column[i] is not None]
+    return sum(mine) / len(mine) if mine else None
+
+
+def cell_level(cell: str) -> Optional[str]:
+    """The grade a table cell carries: "good", "warn", "bad" or None."""
+    m = re.match(r'<td class="[^"]*\bg-(good|warn|bad)\b', cell)
+    return m.group(1) if m else None
+
+
 def _sort_attr(cell: str, value) -> str:
     """The cell with the value its column is sorted by."""
     if value is None:
@@ -754,13 +785,12 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
                   for k, (label, tip) in enumerate(cols)) + "</tr>")
 
     groups_of = [g for g, n in groups for _ in range(n)]
-    table = [_glance_cells(c) for c in captures]
-    places = [ordinal_places([row[k][2] for row in table]) for k in range(len(cols))]
+    table, places = glance_places(captures)
+    assert len(cols) == len(GLANCE_NAMES) and all(len(row) == len(cols) for row in table)
     bodies = []
     for i, c in enumerate(captures):
-        mine = [(cols[k][0], places[k][i]) for k in range(len(cols))
-                if places[k][i] is not None]
-        rank = sum(place for _, place in mine) / len(mine) if mine else None
+        rank = glance_rank(places, i)
+        mine = rank is not None
         rank_tip = "Places: " + "; ".join(
             f"{groups_of[k].lower()}, {cols[k][0]}: {places[k][i]}"
             for k in range(len(cols)) if places[k][i] is not None) if mine else ""

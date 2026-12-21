@@ -160,7 +160,12 @@ python tp_report.py /path/to/captures/ --output report.html
 # Or run the two steps separately
 python tp_measure.py capture.avi --output capture.json
 python tp_compare.py capture1.json capture2.json --output report.html
+
+# One-table summary of a finished report: writes scoreboard.html beside it
+python tp_scoreboard.py /path/to/report_dir/
 ```
+
+`tp_scoreboard.py` lists the captures of a report in one table, best Rank first. Each row gives the measurements the capture is best in (in bold when no other capture shares the figure), how many it is among the three best figures in, the ones in the warning band and the ones outside both bands with the figure measured, and where its picture sits and what of the chart is missing. Captures with the same figure share a place, so all those with the best figure count as first. The figures, grades and Rank are the full report's.
 
 Capture file names may say how each capture was made, as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output was captured (`sdi` or `component`). A device that appears with more than one group of settings is numbered in the at-a-glance table, `DPS-470 (1)`, `DPS-470 (2)`, with a line under the table saying which settings each number stands for. `--check-names` (on `tp_report.py` and `tp_compare.py`) lists the names that break `tpgSw2_link_device_settings_output` or lack a composite or S-Video partner, and says where two unpartnered names that are nearly alike differ, since one of them is probably misspelled. A comparison of one processor's settings may name its files `processor_link_settings` instead, for example `snellmhd_composite_pedOn_combOff_nrOff.mov`. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), draws one chart for composite and one for S-Video, where pointing at the lines names every capture that passes under the pointer.
 
@@ -187,6 +192,7 @@ Everything after the levels is measured relative to the capture's own levels, so
 | `tp_report.py` | Directory-driven wrapper: measure all captures, write one report |
 | `tp_measure.py` | Measure one capture, write JSON and the sidecar PNGs the report embeds |
 | `tp_compare.py` | Render the HTML comparison from measurement JSONs |
+| `tp_scoreboard.py` | One-table summary of the same measurements, best Rank first |
 | `tp_locate.py` | Find the chart in the frame; report picture position and missing edges |
 | `tp_levels.py` | Luma and chroma levels, clipping and headroom |
 | `tp_freq.py` | Luma resolution, chroma resolution and Y/C delay, vertical resolution |
