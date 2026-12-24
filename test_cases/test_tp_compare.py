@@ -375,6 +375,13 @@ def test_capture_names_are_read_into_their_fields():
     assert P("tpgSw2_composite_x") == {
         "source": "test pattern generator", "link": "composite", "processor": "x",
         "settings": [], "output": None}
+    # straight into the capture card: the card is the processor, the output repeats the link
+    assert P("tpgSw2_svideo_BlackMagicDecklinkStudio4k_pedestalOn_svideo") == {
+        "source": "test pattern generator", "link": "S-Video",
+        "processor": "BlackMagicDecklinkStudio4k", "settings": ["pedestalOn"],
+        "output": "svideo"}
+    assert P("tpgSw2_composite_BlackMagicDecklinkStudio4k_composite")["output"] == "composite"
+    assert P("other_svideo_x_composite")["processor"] == "x"
     # a last token that ends in a way of capturing the output is the output
     assert P("tpgSw2_composite_Hotronic-AT61_normalOn_machhdcomposite2sdi")["output"] \
         == "machhdcomposite2sdi"
@@ -449,6 +456,11 @@ def test_file_names_that_break_the_convention_or_lack_a_partner_are_listed():
     found = C(good + ["tpgSw2_svideo_AJA-FS1_sdi"])
     assert found == ["tpgSw2_svideo_AJA-FS1_sdi: no composite capture of the same device, "
                      "settings and output."], found
+    # straight into the capture card, composite and S-Video, is a pair
+    card = ["tpgSw2_composite_Card_pedestalOn_composite", "tpgSw2_svideo_Card_pedestalOn_svideo"]
+    assert C(good + card) == []
+    found = C(good + [card[0], "tpgSw2_svideo_Card_pedestalOn_sdi"])
+    assert len(found) == 2 and all("capture of the same device" in f for f in found), found
     # names that do not follow the convention at all
     for name, why in (("tpg_composite_X_sdi", "starts with 'tpg'"),
                       ("tpgSw2_rgb_X_sdi", "second field"),

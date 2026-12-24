@@ -102,14 +102,17 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
 # e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi, or, for the
 # settings of one processor, with no source or output given:
 #   <processor>_<link>[_<setting>...]
-# e.g. snellmhd_composite_pedOn_combOff_nrOff. A capture made with no
-# processor between a known source and the capture card has no output to
-# name: tpgSw2_composite_direct_pedestalOn. Spaces separate the fields as
-# underscores do.
+# e.g. snellmhd_composite_pedOn_combOff_nrOff. The output is how the
+# signal reached the capture card: sdi or component from a processor.
+# A capture made straight into the card names the card as the processor
+# and repeats the link as the output:
+#   tpgSw2_composite_BlackMagicDecklinkStudio4k_pedestalOn_composite
+# A name that starts with a known source may also leave the output out.
+# Spaces separate the fields as underscores do.
 LINKS = {"composite": "composite", "svideo": "S-Video"}
 SOURCES = {"tpgSw2": "test pattern generator",
            "rp_replay_of_sw2": "replay of a captured waveform"}
-_OUTPUT = re.compile(r"(sdi|component)\d*$")
+_OUTPUT = re.compile(r"(sdi|component|composite|svideo)\d*$")
 
 
 def _name_tokens(stem: str) -> List[str]:
@@ -122,7 +125,8 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
     above, or None for any other name. `source` and `link` are spelled
     out where the token is known; a field the name does not give is
     None. A name is read the first way when it ends in a way of
-    capturing the output (sdi, component) or starts with a known source,
+    capturing the output (sdi, component, or composite or svideo for a
+    capture made straight into the card) or starts with a known source,
     and the second way when one token alone comes before the link. After
     a known source, a last token that does not end in a way of capturing
     the output is one more setting, and the name gives no output."""
@@ -131,7 +135,7 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
     if at is None or at == 0:
         return None
     source = "_".join(tokens[:at])
-    if source in SOURCES or _OUTPUT.match(tokens[-1]):
+    if source in SOURCES or (len(tokens) - 1 > at and _OUTPUT.match(tokens[-1])):
         ends = len(tokens) - 1 if (source not in SOURCES
                                    or _OUTPUT.search(tokens[-1])) else len(tokens)
         if ends < at + 2:
@@ -146,7 +150,8 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
 
 
 STANDARD_SOURCE = "tpgSw2"
-STANDARD_OUTPUTS = ("sdi", "component")
+STANDARD_OUTPUTS = ("sdi", "component", "composite", "svideo")
+_STRAIGHT_IN = "(as it arrived)"  # the output of a capture made straight into the card
 _NEAR_NAME = 0.75                 # how alike two unpartnered names are to be called a pair
 
 
@@ -157,7 +162,9 @@ def _stem(c: Dict[str, Any]) -> str:
 def check_capture_names(stems: List[str]) -> List[str]:
     """What is wrong with a set of capture file names that should follow
     tpgSw2_<link>_<device>[_<setting>...]_<output> and come in pairs, one
-    composite and one S-Video for each device, settings and output. One
+    composite and one S-Video for each device, settings and output. The
+    two captures made straight into the card, whose output repeats the
+    link (..._composite and ..._svideo), are a pair. One
     sentence per problem; an empty list when there is none. Two names
     left without a partner that are nearly alike are reported together,
     with where they differ: one of them is probably misspelled."""
@@ -173,7 +180,9 @@ def check_capture_names(stems: List[str]) -> List[str]:
         if len(t) < 2 or t[1] not in LINKS:
             wrong.append("its second field is not 'composite' or 'svideo'")
         if t[-1] not in STANDARD_OUTPUTS:
-            wrong.append(f"ends with '{t[-1]}', not 'sdi' or 'component'")
+            wrong.append(f"ends with '{t[-1]}', not "
+                         + ", ".join(f"'{o}'" for o in STANDARD_OUTPUTS[:-1])
+                         + f" or '{STANDARD_OUTPUTS[-1]}'")
         if len(t) < 4:
             wrong.append("has fewer than four fields")
         if any(not field for field in t):
@@ -181,7 +190,8 @@ def check_capture_names(stems: List[str]) -> List[str]:
         if wrong:
             problems.append(f"{stem}: " + "; ".join(wrong) + ".")
             continue
-        kinds.setdefault(tuple(t[2:]), {}).setdefault(t[1], []).append(stem)
+        output = _STRAIGHT_IN if t[-1] == t[1] else t[-1]
+        kinds.setdefault(tuple(t[2:-1]) + (output,), {}).setdefault(t[1], []).append(stem)
     alone: Dict[str, List[Tuple[str, ...]]] = {link: [] for link in LINKS}
     for kind, by_link in kinds.items():
         for link, names in by_link.items():
