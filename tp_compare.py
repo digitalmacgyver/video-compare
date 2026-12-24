@@ -102,11 +102,19 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
 # e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi, or, for the
 # settings of one processor, with no source or output given:
 #   <processor>_<link>[_<setting>...]
-# e.g. snellmhd_composite_pedOn_combOff_nrOff.
+# e.g. snellmhd_composite_pedOn_combOff_nrOff. A capture made with no
+# processor between a known source and the capture card has no output to
+# name: tpgSw2_composite_direct_pedestalOn. Spaces separate the fields as
+# underscores do.
 LINKS = {"composite": "composite", "svideo": "S-Video"}
 SOURCES = {"tpgSw2": "test pattern generator",
            "rp_replay_of_sw2": "replay of a captured waveform"}
 _OUTPUT = re.compile(r"(sdi|component)\d*$")
+
+
+def _name_tokens(stem: str) -> List[str]:
+    """The fields of a capture file name: split at each underscore or space."""
+    return re.split(r"[_ ]", stem)
 
 
 def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
@@ -115,18 +123,22 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
     out where the token is known; a field the name does not give is
     None. A name is read the first way when it ends in a way of
     capturing the output (sdi, component) or starts with a known source,
-    and the second way when one token alone comes before the link."""
-    tokens = stem.split("_")
+    and the second way when one token alone comes before the link. After
+    a known source, a last token that does not end in a way of capturing
+    the output is one more setting, and the name gives no output."""
+    tokens = _name_tokens(stem)
     at = next((i for i, t in enumerate(tokens) if t in LINKS), None)
     if at is None or at == 0:
         return None
     source = "_".join(tokens[:at])
     if source in SOURCES or _OUTPUT.match(tokens[-1]):
-        if len(tokens) < at + 3:
+        ends = len(tokens) - 1 if (source not in SOURCES
+                                   or _OUTPUT.search(tokens[-1])) else len(tokens)
+        if ends < at + 2:
             return None
         return {"source": SOURCES.get(source, source), "link": LINKS[tokens[at]],
-                "processor": tokens[at + 1], "settings": tokens[at + 2:-1],
-                "output": tokens[-1]}
+                "processor": tokens[at + 1], "settings": tokens[at + 2:ends],
+                "output": tokens[ends] if ends < len(tokens) else None}
     if at != 1:
         return None
     return {"source": None, "link": LINKS[tokens[at]], "processor": tokens[0],
@@ -152,8 +164,10 @@ def check_capture_names(stems: List[str]) -> List[str]:
     problems: List[str] = []
     kinds: Dict[Tuple[str, ...], Dict[str, List[str]]] = {}
     for stem in stems:
-        t = stem.split("_")
+        t = _name_tokens(stem)
         wrong = []
+        if " " in stem:
+            wrong.append("has spaces where the convention has underscores")
         if t[0] != STANDARD_SOURCE:
             wrong.append(f"starts with '{t[0]}', not '{STANDARD_SOURCE}'")
         if len(t) < 2 or t[1] not in LINKS:
@@ -163,7 +177,7 @@ def check_capture_names(stems: List[str]) -> List[str]:
         if len(t) < 4:
             wrong.append("has fewer than four fields")
         if any(not field for field in t):
-            wrong.append("has an empty field (a doubled or stray underscore)")
+            wrong.append("has an empty field (a doubled or stray underscore or space)")
         if wrong:
             problems.append(f"{stem}: " + "; ".join(wrong) + ".")
             continue

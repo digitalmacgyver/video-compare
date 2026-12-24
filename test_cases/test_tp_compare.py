@@ -368,9 +368,28 @@ def test_capture_names_are_read_into_their_fields():
         "settings": ["pedOn", "combOff", "accOff", "ctiOff", "nrOff"], "output": None}
     assert P("snellmhd_svideo") == {"source": None, "link": "S-Video",
                                     "processor": "snellmhd", "settings": [], "output": None}
-    for name in ("sw2_dvdrip_sample", "composite_x_sdi", "tpgSw2_composite_x",
+    # straight from a known source into the capture card: no output to name
+    assert P("tpgSw2_composite_direct_pedestalOn") == {
+        "source": "test pattern generator", "link": "composite", "processor": "direct",
+        "settings": ["pedestalOn"], "output": None}
+    assert P("tpgSw2_composite_x") == {
+        "source": "test pattern generator", "link": "composite", "processor": "x",
+        "settings": [], "output": None}
+    # a last token that ends in a way of capturing the output is the output
+    assert P("tpgSw2_composite_Hotronic-AT61_normalOn_machhdcomposite2sdi")["output"] \
+        == "machhdcomposite2sdi"
+    # spaces separate the fields as underscores do
+    assert P("tpgSw2 svideo direct pedestalOn") == dict(
+        P("tpgSw2_composite_direct_pedestalOn"), link="S-Video")
+    for name in ("sw2_dvdrip_sample", "composite_x_sdi", "tpgSw2_composite",
                  "a_b_composite_x", "plain"):
         assert P(name) is None, name
+    html = tp_compare.render_page([_cap("tpgSw2 svideo direct pedestalOn"),
+                                   _cap("tpgSw2 composite direct pedestalOn"),
+                                   _cap("tpgSw2_composite_dps_sdi")])
+    rows = list(_glance_rows(html).values())
+    assert [r[:2] for r in rows] == [["direct", "s-video"], ["direct", "composite"],
+                                     ["dps", "composite"]], rows
     html = tp_compare.render_page([_cap("tpgSw2_svideo_dps_syncmodeTbc_sdi"),
                                    _cap("sw2_dvdrip_sample")])
     app = _section(html, "appendix")
@@ -435,7 +454,9 @@ def test_file_names_that_break_the_convention_or_lack_a_partner_are_listed():
                       ("tpgSw2_rgb_X_sdi", "second field"),
                       ("tpgSw2_composite_X_sdi1", "ends with 'sdi1'"),
                       ("tpgSw2_composite_sdi", "fewer than four"),
-                      ("tpgSw2_composite_X__sdi", "empty field")):
+                      ("tpgSw2_composite_X__sdi", "empty field"),
+                      ("tpgSw2 composite X sdi", "has spaces"),
+                      ("tpgSw2 composite direct pedestalOn", "ends with 'pedestalOn'")):
         found = C(good + [name])
         assert len(found) == 1 and found[0].startswith(name + ":") and why in found[0], found
     # shown with the sources only when asked for
