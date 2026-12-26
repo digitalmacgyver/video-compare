@@ -46,6 +46,7 @@ import glob
 import json
 from datetime import datetime
 
+import capture_names
 from common import ALL_KEYS, METRIC_INFO, parse_skip_args, probe_video
 from metrics import (
     DETAIL_PERCEPTUAL_KEY, DETAIL_PERCEPTUAL_DEPS, EXTRA_DETAIL_KEYS,
@@ -259,6 +260,7 @@ def main():
 
     src_dir = args.src_dir.rstrip("/")
     output_dir = args.output_dir or src_dir
+    capture_names.check_output(parser, output_dir, "--output-dir")
     os.makedirs(output_dir, exist_ok=True)
 
     clips = sorted(glob.glob(os.path.join(src_dir, args.pattern)))

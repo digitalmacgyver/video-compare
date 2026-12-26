@@ -21,12 +21,14 @@ Usage:
 from __future__ import annotations
 import base64
 import html as _h
+import itertools
 import json
 import os
 import re
 from collections import Counter
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
+import capture_names
 import tp_tolerances
 from tp_tolerances import grade
 
@@ -75,9 +77,14 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
     """Short row labels: the capture file names without the leading
     tokens most of them share. A token that splits the set into groups
     (composite / svideo) stays in the label; a lone odd name does not
-    stop the others from being shortened."""
+    stop the others from being shortened. A name that follows the naming
+    standard (capture_names) is not shortened: its label is the
+    recording, the key the capture has everywhere else."""
     stems = [os.path.splitext(os.path.basename(c["_meta"]["capture"]))[0]
              for c in captures]
+    if any(capture_names.parse(stem) for stem in stems):
+        labels = [capture_names.recording(stem) for stem in stems]
+        return labels if len(set(labels)) == len(labels) else stems
     tokens = [s.split("_") for s in stems]
     prefix: List[str] = []
     if len(stems) > 1:
@@ -97,7 +104,10 @@ def capture_labels(captures: List[Dict[str, Any]]) -> List[str]:
     return labels if len(set(labels)) == len(labels) else stems
 
 
-# How the capture files of a processor comparison are named:
+# Captures are named by the standard capture_names reads, such as
+# sw2_tpg21_cvbs_dps470-syncmodeTbc-tbcNormal_orig. Before 2026-12-25 the
+# capture files of a processor comparison were named like this, and are
+# still read:
 #   <source>_<link>_<processor>[_<setting>...]_<output>
 # e.g. tpgSw2_composite_dps_syncmodeTbc_tbcNormal_sdi, or, for the
 # settings of one processor, with no source or output given:
@@ -121,8 +131,9 @@ def _name_tokens(stem: str) -> List[str]:
 
 
 def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
-    """The fields of a capture file name that follows either convention
-    above, or None for any other name. `source` and `link` are spelled
+    """The fields of a capture file name that follows the naming standard
+    (see capture_names.fields) or either older convention above, or None
+    for any other name. `source` and `link` are spelled
     out where the token is known; a field the name does not give is
     None. A name is read the first way when it ends in a way of
     capturing the output (sdi, component, or composite or svideo for a
@@ -130,6 +141,9 @@ def parse_capture_name(stem: str) -> Optional[Dict[str, Any]]:
     and the second way when one token alone comes before the link. After
     a known source, a last token that does not end in a way of capturing
     the output is one more setting, and the name gives no output."""
+    standard = capture_names.fields(stem)
+    if standard:
+        return standard
     tokens = _name_tokens(stem)
     at = next((i for i, t in enumerate(tokens) if t in LINKS), None)
     if at is None or at == 0:
@@ -167,7 +181,16 @@ def check_capture_names(stems: List[str]) -> List[str]:
     link (..._composite and ..._svideo), are a pair. One
     sentence per problem; an empty list when there is none. Two names
     left without a partner that are nearly alike are reported together,
-    with where they differ: one of them is probably misspelled."""
+    with where they differ: one of them is probably misspelled.
+
+    When any of the names follows the naming standard (capture_names),
+    all of them are held to that instead. It asks for no partners."""
+    if any(capture_names.parse(stem) for stem in stems):
+        names = Counter(capture_names.recording(stem) for stem in stems)
+        return ([capture_names.problem(stem) + "." for stem in stems
+                 if capture_names.problem(stem)]
+                + [f"{name}: {n} of the files are of this recording."
+                   for name, n in names.items() if n > 1])
     problems: List[str] = []
     kinds: Dict[Tuple[str, ...], Dict[str, List[str]]] = {}
     for stem in stems:
@@ -229,7 +252,8 @@ def device_names(captures: List[Dict[str, Any]]) -> List[Optional[str]]:
     """The device of each capture, from its file name (None where the
     name does not say). A device captured with more than one group of
     settings is numbered, "DPS-470 (1)", "DPS-470 (2)", one number for
-    each different settings string, in their sorted order."""
+    each different settings string, in their sorted order. A device whose
+    name follows the naming standard is not: its settings are shown."""
     fields = [_capture_fields(c) for c in captures]
     groups: Dict[str, List[str]] = {}
     for f in fields:
@@ -244,7 +268,7 @@ def device_names(captures: List[Dict[str, Any]]) -> List[Optional[str]]:
             out.append(None)
             continue
         keys = sorted(groups[f["processor"]])
-        out.append(f["processor"] if len(keys) < 2
+        out.append(f["processor"] if len(keys) < 2 or f.get("recording")
                    else f'{f["processor"]} ({keys.index("_".join(f["settings"])) + 1})')
     return out
 
@@ -359,8 +383,8 @@ def assign_series(captures: List[Dict[str, Any]]) -> None:
 
 
 def _name_td(c: Dict[str, Any], i: int) -> str:
-    # a long name may wrap after any underscore
-    name = _e(_label(c)).replace("_", "_<wbr>")
+    # a long name may wrap after any underscore or hyphen
+    name = re.sub(r"([_-])", r"\1<wbr>", _e(_label(c)))
     return (f'<th class="cap" scope="row"><span class="key" '
             f'style="background:{_color(c, i)}"></span>{name}</th>')
 
@@ -370,13 +394,26 @@ def _table(head: str, rows: List[str], cls: str = "data") -> str:
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 
 
+def sidecar_path(json_path: str, suffix: str) -> str:
+    """Where a sidecar PNG of a measurement file belongs: a_stage2.json has
+    a_wedge.png beside it."""
+    return re.sub(r"(_stage2)?\.json$", "", json_path) + suffix
+
+
+def find_sidecar(json_path: str, suffix: str) -> Optional[str]:
+    """The sidecar PNG by its present name, or by the one older reports
+    gave it (a_stage2_wedge.png); None when there is neither."""
+    for path in (sidecar_path(json_path, suffix), os.path.splitext(json_path)[0] + suffix):
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def _sidecar(c: Dict[str, Any], suffix: str) -> str:
     """Data URL of a sidecar PNG written next to the capture's JSON."""
     src = c.get("_source_json_path")
-    if not src:
-        return ""
-    path = os.path.splitext(src)[0] + suffix
-    if not os.path.exists(path):
+    path = find_sidecar(src, suffix) if src else None
+    if not path:
         return ""
     with open(path, "rb") as f:
         return "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
@@ -609,6 +646,21 @@ def capture_notes(c: Dict[str, Any]) -> List[str]:
     return notes
 
 
+def glance_notes(c: Dict[str, Any]) -> List[str]:
+    """The notes under a capture's at-a-glance row: capture_notes, and what
+    its Y/C figures say of the decoder."""
+    notes = capture_notes(c)
+    guess = _g(c, "decoder_class", "label")
+    kind = _g(c, "decoder_class", "decoder_class")
+    if _is_svideo(c):
+        notes.append("S-Video input: luma and color arrived apart"
+                     + (f", yet the Y/C figures resemble a {guess}"
+                        if guess and kind not in ("component", "not_applicable") else ""))
+    elif guess and kind != "not_applicable":
+        notes.append(f"decoder guess: {guess}")
+    return notes
+
+
 def ordinal_places(badness: List[Optional[float]]) -> List[Optional[int]]:
     """Each capture's place in one column, best first. Captures that tie
     share a place and the next one counts everyone ahead of it: after
@@ -628,17 +680,41 @@ def _as_shown(v: Optional[float], digits: Optional[int] = None) -> Optional[floa
     return round(v, digits) + 0.0           # + 0.0: no negative zero
 
 
+def glance_raw(c: Dict[str, Any]) -> List[Optional[float]]:
+    """One capture's at-a-glance figures as measured, not rounded, in the
+    order of MEASURES. Clipping is the severity _clip_summary gives. A
+    resolution point beyond the pattern's range is the end of the range
+    (see beyond_range); None where there is no figure."""
+    yc = c.get("yc_separation") or {}
+    apart = yc.get("applicable", True)
+    raw = [_g(c, "resolution", "minus_6db", "mhz"),
+           _g(c, "resolution", "response_at", "4.2", "response_db"),
+           _g(c, "levels", "luma", "gain_pct"), _g(c, "levels", "luma", "black_ire"),
+           _clip_summary(c)[2],
+           _static_cross_color(c) if apart else None,
+           _g(yc, "cross_color", "moving_pct") if apart else None,
+           _g(yc, "luma_loss", "worst_diagonal_db") if apart else None,
+           _g(c, "levels", "chroma", "gain_pct"), _g(c, "levels", "chroma", "hue_deg"),
+           _max_vector_error(c), _g(c, "chroma_resolution", "minus_3db", "mhz"),
+           _g(c, "chroma_resolution", "delay", "worst_ns"),
+           _g(c, "pulse_response", "summary", "ringing_pct"),
+           _g(c, "vertical_resolution", "response_at", "300")]
+    return [None if v is None or v != v else v for v in raw]
+
+
+def beyond_range(c: Dict[str, Any]) -> Dict[str, bool]:
+    """Whether each resolution point lies beyond what the chart can show."""
+    at = {"luma_m6db": ("resolution", "minus_6db"), "c_m3db": ("chroma_resolution", "minus_3db")}
+    return {mid: _g(c, *path, "limit") == "beyond_range" for mid, path in at.items()}
+
+
 def _glance_cells(c: Dict[str, Any]) -> List[Tuple[str, Optional[float], Optional[float]]]:
     """One capture's at-a-glance figures, a (cell, sort value, badness)
     for each column. The sort value is the figure as printed, signed;
     badness is how far it is from the best possible, smaller is better,
     and None where the capture has nothing to place."""
-    res = c.get("resolution") or {}
-    luma = _g(c, "levels", "luma", default={})
-    chroma = _g(c, "levels", "chroma", default={})
+    raw = dict(zip((m.id for m in MEASURES), glance_raw(c)))
     yc = c.get("yc_separation") or {}
-    xc = yc.get("cross_color") or {}
-    cr = c.get("chroma_resolution") or {}
 
     def crossing(block, band):
         if not block or block.get("mhz") is None:
@@ -661,15 +737,11 @@ def _glance_cells(c: Dict[str, Any]) -> List[Tuple[str, Optional[float], Optiona
         return _td(_pct(v), band, v), shown, shown
 
     clip_text, clip_level, clip_severity = _clip_summary(c)
-    r42 = _g(res, "response_at", "4.2", "response_db")
-    still = _static_cross_color(c)
-    diag = _g(yc, "luma_loss", "worst_diagonal_db")
-    delay = _g(cr, "delay", "worst_ns")
-    v300 = _g(c, "vertical_resolution", "response_at", "300")
+    diag, v300 = raw["diag_luma"], raw["v300"]
     if yc.get("applicable", True):
         diag_shown = _as_shown(diag)
         yc_cells = [
-            low(still, "cross_color_pct"), low(xc.get("moving_pct"), "cross_color_pct"),
+            low(raw["cc_still"], "cross_color_pct"), low(raw["cc_moving"], "cross_color_pct"),
             (_td(_num(diag, "{:+.0f}" if diag is not None and abs(diag) >= 10
                       else "{:+.1f}", " dB"), "luma_loss_db", diag),
              diag_shown, None if diag_shown is None else abs(diag_shown))]
@@ -678,30 +750,75 @@ def _glance_cells(c: Dict[str, Any]) -> List[Tuple[str, Optional[float], Optiona
                      None, None)] * 3
     v300_shown = _as_shown(v300)
     return [
-        crossing(res.get("minus_6db"), "luma_minus6db_mhz"),
-        near(r42, "{:+.1f}", " dB", "luma_response_4p2_db", 1),
-        near(luma.get("gain_pct"), "{:+.1f}", "%", "luma_gain_pct", 1),
-        near(luma.get("black_ire"), "{:+.1f}", " IRE", "black_level_ire", 1),
+        crossing(_g(c, "resolution", "minus_6db"), "luma_minus6db_mhz"),
+        near(raw["luma_4p2"], "{:+.1f}", " dB", "luma_response_4p2_db", 1),
+        near(raw["luma_gain"], "{:+.1f}", "%", "luma_gain_pct", 1),
+        near(raw["black"], "{:+.1f}", " IRE", "black_level_ire", 1),
         (_td(_e(clip_text), level=clip_level, cls="txt"), clip_severity, clip_severity),
         *yc_cells,
-        near(chroma.get("gain_pct"), "{:+.1f}", "%", "chroma_gain_pct", 1),
-        near(chroma.get("hue_deg"), "{:+.1f}", "\u00b0", "hue_deg", 1),
-        low(_max_vector_error(c), "color_vector_error_pct"),
-        crossing(cr.get("minus_3db"), "chroma_minus3db_mhz"),
-        near(delay, "{:+.0f}", " ns", "yc_delay_ns", 0),
-        low(_g(c, "pulse_response", "summary", "ringing_pct"), "ringing_2t_pct"),
+        near(raw["c_gain"], "{:+.1f}", "%", "chroma_gain_pct", 1),
+        near(raw["hue"], "{:+.1f}", "\u00b0", "hue_deg", 1),
+        low(raw["c_err"], "color_vector_error_pct"),
+        crossing(_g(c, "chroma_resolution", "minus_3db"), "chroma_minus3db_mhz"),
+        near(raw["yc_delay"], "{:+.0f}", " ns", "yc_delay_ns", 0),
+        low(raw["ring"], "ringing_2t_pct"),
         (_td(_pct(v300), "vertical_response_300_pct", v300), v300_shown,
          None if v300_shown is None else abs(100.0 - v300_shown)),
     ]
 
 
-# The at-a-glance columns by a name that stands on its own, in the order
-# _glance_cells gives them
-GLANCE_NAMES = (
-    "luma \u22126 dB point", "luma at 4.2 MHz", "luma gain", "black level", "clipping",
-    "cross-color, still", "cross-color, moving", "diagonal luma",
-    "color gain", "hue", "color error", "chroma \u22123 dB point", "Y/C delay",
-    "2T ringing", "vertical 300 TVL")
+class Measure(NamedTuple):
+    """One at-a-glance column."""
+    id: str                 # its key in the data files
+    group: str              # the heading it stands under
+    column: str             # its own heading
+    name: str               # a name that stands on its own
+    meaning: str            # what it is
+    band: Optional[str]     # its band in tp_tolerances
+    says_band: bool = True  # whether the heading's tip repeats the band
+
+
+# In the order _glance_cells gives them
+MEASURES = (
+    Measure("luma_m6db", "Luma resolution", "\u22126 dB point", "luma \u22126 dB point",
+            "Frequency at which luma detail has fallen to half amplitude, from the "
+            "frequency wedge.", "luma_minus6db_mhz"),
+    Measure("luma_4p2", "Luma resolution", "at 4.2 MHz", "luma at 4.2 MHz",
+            "Luma response at 4.2 MHz (the NTSC broadcast limit, about 333 TVL).",
+            "luma_response_4p2_db"),
+    Measure("luma_gain", "Luma levels", "gain", "luma gain",
+            "Luma gain error: negative is darker than nominal.", "luma_gain_pct"),
+    Measure("black", "Luma levels", "black", "black level",
+            "Black level error in IRE.", "black_level_ire"),
+    Measure("clipping", "Luma levels", "clipping", "clipping",
+            "Whether white, black or color is clipped or compressed in this capture.", None),
+    Measure("cc_still", "Y/C separation", "cross-color, still", "cross-color, still",
+            "Color created from luma detail on the still bursts, as a percentage of a 100% "
+            "color.", "cross_color_pct"),
+    Measure("cc_moving", "Y/C separation", "cross-color, moving", "cross-color, moving",
+            "The same on the moving zone plate.", "cross_color_pct", False),
+    Measure("diag_luma", "Y/C separation", "diagonal luma", "diagonal luma",
+            "Luma detail kept on the diagonal bursts (lost when a comb filter takes it for "
+            "color).", "luma_loss_db"),
+    Measure("c_gain", "Color", "gain", "color gain",
+            "Chroma gain (saturation) error.", "chroma_gain_pct"),
+    Measure("hue", "Color", "hue", "hue", "Hue error in degrees.", "hue_deg"),
+    Measure("c_err", "Color", "error", "color error",
+            "Largest color error left after removing the gain and hue errors, as a "
+            "percentage of a 100% color.", "color_vector_error_pct"),
+    Measure("c_m3db", "Chroma", "\u22123 dB point", "chroma \u22123 dB point",
+            "Chroma bandwidth, from the 0.5 / 1.0 / 1.5 MHz color bursts.",
+            "chroma_minus3db_mhz"),
+    Measure("yc_delay", "Chroma", "Y/C delay", "Y/C delay",
+            "Chroma position against luma: positive is chroma late (to the right).",
+            "yc_delay_ns"),
+    Measure("ring", "Transient", "2T ringing", "2T ringing",
+            "Ringing beside the chart's 2T grid lines, pooled (the pulse on gray when too "
+            "few of them are in the picture).", "ringing_2t_pct"),
+    Measure("v300", "Vertical", "300 TVL", "vertical 300 TVL",
+            "Amplitude of the 300 TVL vertical burst.", "vertical_response_300_pct"),
+)
+GLANCE_NAMES = tuple(m.name for m in MEASURES)
 
 
 def glance_places(captures: List[Dict[str, Any]]):
@@ -724,6 +841,52 @@ def cell_level(cell: str) -> Optional[str]:
     """The grade a table cell carries: "good", "warn", "bad" or None."""
     m = re.match(r'<td class="[^"]*\bg-(good|warn|bad)\b', cell)
     return m.group(1) if m else None
+
+
+def cell_text(cell: str) -> str:
+    """What a table cell reads, without its grade mark."""
+    text = re.sub(r'<span class="mk[^>]*>.*?</span>', "", cell).replace("<br>", " ")
+    return re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", "", text))).strip()
+
+
+BAND_WORDS = {"good": "good", "warn": "warn", "bad": "out"}      # in the data files
+
+
+def glance_data(captures: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """The at-a-glance table as data, best Rank first: what each measure
+    is, and every capture's figures as the page prints them (`text`), as
+    the page sorts them (`value`) and by band. No local path is in it."""
+    import tp_locate
+    clip_band = ("Clipping: good when nothing is clipped, warn when an end is compressed "
+                 "or at risk, out when one is clipped")
+    table, places = glance_places(captures)
+    rows = []
+    for i, c in enumerate(captures):
+        rank = glance_rank(places, i)
+        figures = {}
+        for m, (cell, value, _) in zip(MEASURES, table[i]):
+            text, tvl = cell_text(cell), None
+            found = re.match(r"(.*) \((.*TVL)\)$", text)
+            if found:
+                text, tvl = found.groups()
+            figures[m.id] = {"text": text,
+                             "value": None if value is None else float(f"{value:.6g}"),
+                             "band": BAND_WORDS.get(cell_level(cell))}
+            if tvl:
+                figures[m.id]["tvl"] = tvl
+        stem = _stem(c)
+        rows.append({"recording": capture_names.recording(stem),
+                     "rank": None if rank is None else round(rank, 4),
+                     "notes": " \u00b7 ".join(glance_notes(c)),
+                     "position": "; ".join(tp_locate.position_notes(c.get("_meta") or {}))
+                                 or "in place, whole",
+                     "figures": figures})
+    rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0.0, r["recording"]))
+    return {"measures": [{"id": m.id, "group": m.group, "column": m.column,
+                          "meaning": m.meaning,
+                          "band": tp_tolerances.describe(m.band) if m.band else clip_band}
+                         for m in MEASURES],
+            "captures": rows}
 
 
 def _sort_attr(cell: str, value) -> str:
@@ -750,6 +913,13 @@ def _breakable(name: str) -> str:
 def _numbered_devices(captures: List[Dict[str, Any]]) -> str:
     """What the number after a device stands for, as a legend line."""
     numbered: Dict[str, str] = {}
+    words = {f["processor"] for f in map(_capture_fields, captures) if f and f.get("recording")}
+    if words:
+        return ('<p class="legend"><b>Devices.</b> '
+                + "; ".join(f"<code>{_e(w)}</code> is the "
+                            f"{_e(capture_names.device_in_words(w))}" for w in sorted(words))
+                + ". The settings under a device are the ones its file name gives; one that "
+                  "is not named was not noted.</p>")
     for c in captures:
         f, device = _capture_fields(c), _device(c)
         if f and device and device != f["processor"]:
@@ -762,36 +932,16 @@ def _numbered_devices(captures: List[Dict[str, Any]]) -> str:
             + ".</p>")
 
 
+def _has_repeats(captures: List[Dict[str, Any]]) -> bool:
+    import tp_pairs
+    return bool(tp_pairs.repeat_pairs(captures))
+
+
 def render_glance(captures: List[Dict[str, Any]]) -> str:
-    groups = [("Luma resolution", 2), ("Luma levels", 3), ("Y/C separation", 3),
-              ("Color", 3), ("Chroma", 2), ("Transient", 1), ("Vertical", 1)]
-    T = tp_tolerances.describe
-    cols = [
-        ("\u22126 dB point", "Frequency at which luma detail has fallen to half amplitude, "
-         "from the frequency wedge. " + T("luma_minus6db_mhz")),
-        ("at 4.2 MHz", "Luma response at 4.2 MHz (the NTSC broadcast limit, about 333 TVL). "
-         + T("luma_response_4p2_db")),
-        ("gain", "Luma gain error: negative is darker than nominal. " + T("luma_gain_pct")),
-        ("black", "Black level error in IRE. " + T("black_level_ire")),
-        ("clipping", "Whether white, black or color is clipped or compressed in this capture."),
-        ("cross-color, still", "Color created from luma detail on the still bursts, as a "
-         "percentage of a 100% color. " + T("cross_color_pct")),
-        ("cross-color, moving", "The same on the moving zone plate."),
-        ("diagonal luma", "Luma detail kept on the diagonal bursts (lost when a comb "
-         "filter takes it for color). " + T("luma_loss_db")),
-        ("gain", "Chroma gain (saturation) error. " + T("chroma_gain_pct")),
-        ("hue", "Hue error in degrees. " + T("hue_deg")),
-        ("error", "Largest color error left after removing the gain and hue errors, as a "
-         "percentage of a 100% color. " + T("color_vector_error_pct")),
-        ("\u22123 dB point", "Chroma bandwidth, from the 0.5 / 1.0 / 1.5 MHz color bursts. "
-         + T("chroma_minus3db_mhz")),
-        ("Y/C delay", "Chroma position against luma: positive is chroma late (to the right). "
-         + T("yc_delay_ns")),
-        ("2T ringing", "Ringing beside the chart's 2T grid lines, pooled (the pulse on gray "
-         "when too few of them are in the picture). " + T("ringing_2t_pct")),
-        ("300 TVL", "Amplitude of the 300 TVL vertical burst. "
-         + T("vertical_response_300_pct")),
-    ]
+    groups = [(name, len(list(members)))
+              for name, members in itertools.groupby(m.group for m in MEASURES)]
+    cols = [(m.column, m.meaning + (" " + tp_tolerances.describe(m.band)
+                                    if m.band and m.says_band else "")) for m in MEASURES]
     first = 3                                   # columns before the measurements
     last = first + len(cols)                    # the capture name
     sort = lambda kind, col: {"data-sort": kind, "data-col": col}
@@ -808,15 +958,14 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         + "".join(_th(_e(label), tip, **sort("num", first + k))
                   for k, (label, tip) in enumerate(cols)) + "</tr>")
 
-    groups_of = [g for g, n in groups for _ in range(n)]
     table, places = glance_places(captures)
-    assert len(cols) == len(GLANCE_NAMES) and all(len(row) == len(cols) for row in table)
+    assert all(len(row) == len(cols) for row in table)
     bodies = []
     for i, c in enumerate(captures):
         rank = glance_rank(places, i)
         mine = rank is not None
         rank_tip = "Places: " + "; ".join(
-            f"{groups_of[k].lower()}, {cols[k][0]}: {places[k][i]}"
+            f"{MEASURES[k].group.lower()}, {cols[k][0]}: {places[k][i]}"
             for k in range(len(cols)) if places[k][i] is not None) if mine else ""
         name = _capture_fields(c)
         device = _device(c) or _label(c)
@@ -826,7 +975,9 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
             f'<th class="dev" scope="row" data-v="{_e(device.lower())}"'
             + (f' title="{_e(settings)}"' if settings else "")
             + f'><span class="key" style="background:{_color(c, i)}"></span>'
-            f'{_breakable(device)}</th>',
+            f'{_breakable(device)}'
+            + (f'<span class="small">{_e(settings)}</span>'
+               if name and name.get("recording") else "") + '</th>',
             _sort_attr(_td(_e(link or DASH), cls="txt"), link.lower() if link else None),
             _sort_attr(_td(_num(rank, "{:.1f}"), cls="num rank", tip=rank_tip),
                        None if rank is None else round(rank, 4)),
@@ -834,15 +985,7 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
             f'<th class="cap" scope="row" data-v="{_e(_label(c).lower())}">'
             f'{_breakable(_label(c))}</th>',
         ]
-        notes = capture_notes(c)
-        guess = _g(c, "decoder_class", "label")
-        kind = _g(c, "decoder_class", "decoder_class")
-        if _is_svideo(c):
-            notes.append("S-Video input: luma and color arrived apart"
-                         + (f", yet the Y/C figures resemble a {guess}"
-                            if guess and kind not in ("component", "not_applicable") else ""))
-        elif guess and kind != "not_applicable":
-            notes.append(f"decoder guess: {guess}")
+        notes = glance_notes(c)
         notes_row = (f'<tr class="notes"><td colspan="{last + 1}"><span class="notes-label">'
                      'Notes</span> ' + " \u00b7 ".join(_e(n) for n in notes)
                      + "</td></tr>") if notes else ""
@@ -864,7 +1007,10 @@ def render_glance(captures: List[Dict[str, Any]]) -> str:
         "resolution point, fewest ends clipped. A capture is not placed in a column it "
         "has no figure for. Every column weighs the same, so Rank does not say which "
         "differences matter for your material or which can be corrected afterward; hover "
-        "a Rank to see the places it averages.</p>")
+        "a Rank to see the places it averages.</p>"
+        + ('<p class="legend"><b>Small differences.</b> How far a figure moves when nothing '
+           'was changed is in <a href="#repeats">section 10</a>.</p>'
+           if _has_repeats(captures) else ""))
     return _section(
         "glance", None, "At a glance",
         "One row per capture, most important measurements first. Rank is a plain average "
@@ -1774,7 +1920,15 @@ def _name_fields(c: Dict[str, Any]) -> List[str]:
 
 
 def _name_problems(captures: List[Dict[str, Any]]) -> str:
-    problems = check_capture_names([_stem(c) for c in captures])
+    stems = [_stem(c) for c in captures]
+    problems = check_capture_names(stems)
+    if any(capture_names.parse(stem) for stem in stems):
+        if not problems:
+            return ('<p class="legend"><b>File names.</b> Every name follows the naming '
+                    "standard, and every recording is here once.</p>")
+        return ('<p class="legend"><b>File names.</b> These do not follow the naming '
+                'standard, or name a recording twice:</p><ul class="legend">'
+                + "".join(f"<li>{_e(p)}</li>" for p in problems) + "</ul>")
     if not problems:
         return ('<p class="legend"><b>File names.</b> Every name follows the convention '
                 "and every device, settings and output has one composite and one "
@@ -1805,9 +1959,12 @@ def render_sources(captures: List[Dict[str, Any]], check_names: bool = False) ->
                   f'following)</span>', cls="txt")
             + _td(_e(os.path.basename(c.get("_source_json_path") or "") or DASH), cls="txt")
             + "</tr>")
+    convention = ("content_player_cable_device-settings_version" if any(
+        (_capture_fields(c) or {}).get("recording") for c in captures)
+        else "source_link_processor_settings_output")
     return ("<h3>Sources</h3>"
             '<p class="legend">The first five columns are read from the file name, where '
-            "it follows <code>source_link_processor_settings_output</code>: what produced "
+            f"it follows <code>{convention}</code>: what produced "
             "the chart signal, how it reached the processor, the processor and its "
             "settings, and how the processor's output was captured.</p>"
             + (_name_problems(captures) if check_names else "")
@@ -1901,6 +2058,10 @@ table.glance th, table.glance td { padding-left: 5px; padding-right: 5px; }
 table.glance th.cap { padding-left: 5px; min-width: 13ch; font-weight: 400;
   font-size: 12.5px; color: var(--text-2); }
 table.glance th.dev { white-space: normal; position: relative; padding-left: 21px; }
+table.glance th.dev .small { display: block; }
+table.pairs th, table.pairs td { padding-left: 5px; padding-right: 5px; }
+table.pairs th.cap { padding-left: 9px; }
+table.pairs th.cap .small { display: block; }
 table.glance th.dev .key { position: absolute; left: 5px; top: 0.85em; margin: 0; }
 table.data td.num { text-align: right; white-space: nowrap; }
 table.data td.txt { text-align: left; max-width: 34ch; overflow-wrap: break-word; }
@@ -2301,13 +2462,19 @@ _SECTIONS = [("glance", "At a glance"), ("resolution", "1 Luma resolution"),
              ("color", "4 Color"), ("chroma", "5 Chroma resolution, Y/C timing"),
              ("transient", "6 Transient response"), ("vertical", "7 Vertical resolution"),
              ("position", "8 Picture position"), ("decoder", "9 Decoder guess"),
+             ("repeats", "10 Repeat captures"), ("settings", "11 One setting at a time"),
+             ("source", "12 The source"),
              ("appendix", "Appendix"), ("measures", "Reading the measures")]
 
 
-def render_page(captures: List[Dict[str, Any]], check_names: bool = False) -> str:
+def render_page(captures: List[Dict[str, Any]], check_names: bool = False,
+                frames: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> str:
     """The whole report. Raises SchemaError for a capture measured by an
     older tp_measure. `check_names` lists, with the sources, the file
-    names that break the naming convention or lack a partner."""
+    names that break the naming convention or lack a partner. `frames`
+    holds measurements of the same captures at other frames (see
+    tp_pairs.load_frames)."""
+    import tp_pairs
     for c in captures:
         check_schema(c, c.get("_source_json_path"))
     captures = [dict(c) for c in captures]
@@ -2319,9 +2486,10 @@ def render_page(captures: List[Dict[str, Any]], check_names: bool = False) -> st
         render_glance(captures), render_resolution(captures), render_levels(captures),
         render_yc(captures), render_color(captures), render_chroma_resolution(captures),
         render_transient(captures), render_vertical(captures), render_position(captures),
-        render_decoder(captures), render_appendix(captures, check_names), render_measures()))
+        render_decoder(captures), tp_pairs.render(captures, frames),
+        render_appendix(captures, check_names), render_measures()))
     present = [(sid, name) for sid, name in _SECTIONS if f'<section id="{sid}">' in body]
-    toc = "".join(f'<a href="#{sid}">{_e(name)}</a>' for sid, name in present)
+    toc = " ".join(f'<a href="#{sid}">{_e(name)}</a>' for sid, name in present)
     n = len(captures)
     title = (f"Snell &amp; Wilcox chart comparison: {n} capture{'s' if n != 1 else ''}")
     charts_json = json.dumps(_CHARTS).replace("<", "\\u003c")     # inert inside <script>
@@ -2358,9 +2526,14 @@ def _main():
     p.add_argument("--check-names", action="store_true",
                    help="list the capture file names that break the naming convention "
                         "or lack a composite or S-Video partner, here and in the report")
+    p.add_argument("--frames", metavar="DIR",
+                   help="folder with measurements of the same captures at other frames, "
+                        "<recording>_f<frame>.json, for how far a figure moves by itself")
     args = p.parse_args()
+    import tp_pairs
     try:
         captures = [load_capture(path) for path in args.inputs]
+        frames = tp_pairs.load_frames(args.frames, captures) if args.frames else None
     except SchemaError as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(2)
@@ -2368,7 +2541,7 @@ def _main():
         for problem in check_capture_names([_stem(c) for c in captures]):
             print(f"file name: {problem}")
     with open(args.output, "w") as f:
-        f.write(render_page(captures, check_names=args.check_names))
+        f.write(render_page(captures, check_names=args.check_names, frames=frames))
     print(f"wrote {args.output} ({len(captures)} captures)")
 
 

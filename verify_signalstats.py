@@ -50,9 +50,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Run signalstats on normalized clips and print a comparison table."
     )
-    parser.add_argument("src_dir", nargs="?",
-                        default="/wintmp/analog_video/noref_compare/normalized",
-                        help="Directory containing clips to verify (default: %(default)s)")
+    parser.add_argument("src_dir", help="Directory containing clips to verify")
     parser.add_argument("--pattern", default="*.mov",
                         help="File glob pattern (default: %(default)s)")
     args = parser.parse_args()

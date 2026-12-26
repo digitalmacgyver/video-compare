@@ -15,6 +15,7 @@ import cv2
 
 # Add project root to path so we can import from metrics
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import capture_names
 from metrics import (
     sharpness_laplacian,
     edge_strength_sobel,
@@ -506,6 +507,15 @@ def run_short_name_tests():
         ("simple.mov",                             "simple"),
         ("twister_device_normalized.mov",          "device"),
     ]
+
+    # A name that follows the naming standard is known by its recording. The
+    # tool that reads the standard is in another repository.
+    if capture_names.tool() is not None:
+        cases += [
+            ("clip04_ag1980-tbcOn_svideo_aja_orig.mov", "clip04_ag1980-tbcOn_svideo_aja"),
+            ("sw2_tpg21_cvbs_machhd-pedOn_take2_orig.avi",
+             "sw2_tpg21_cvbs_machhd-pedOn_take2"),
+        ]
 
     for input_path, expected in cases:
         actual = short_name(input_path)

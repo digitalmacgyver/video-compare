@@ -51,8 +51,9 @@ def _section(html, sid):
 
 
 def _name(label):
-    """A capture name as a row heading carries it: free to wrap after an underscore."""
-    return label.replace("_", "_<wbr>")
+    """A capture name as a row heading carries it: free to wrap after an
+    underscore or a hyphen."""
+    return re.sub(r"([_-])", r"\1<wbr>", label)
 
 
 def _row(section_html, label):

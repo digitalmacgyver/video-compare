@@ -31,6 +31,7 @@ import sys
 import os
 import glob
 import numpy as np
+import capture_names
 from common import (probe_video, detect_frame_rate, decode_command,
                     encode_command, read_frame, write_frame)
 
@@ -144,6 +145,7 @@ def main():
 
     src_dir = args.src_dir.rstrip("/")
     out_dir = args.output_dir or os.path.join(src_dir, "linear_normalized")
+    capture_names.check_output(parser, out_dir, "--output-dir")
     os.makedirs(out_dir, exist_ok=True)
 
     clips = sorted(glob.glob(os.path.join(src_dir, args.pattern)))

@@ -13,6 +13,7 @@ import subprocess
 import numpy as np
 import cv2
 
+import capture_names
 from common import decode_command, read_frame
 
 
@@ -63,11 +64,15 @@ def _zscore_with_params(arr, mu, sigma):
 def short_name(filepath):
     """Extract a readable device name from capture filenames.
 
-    Strips common suffixes and extracts the first meaningful token.
+    A name that follows the naming standard (capture_names) gives its recording,
+    the key all versions of one capture share. For any other name, strips
+    common suffixes and extracts the first meaningful token.
     Works with both original (twister_*_IVTC.mov) and bakeoff (*_NOIVTC.mov) naming.
     """
     name = os.path.basename(filepath)
     base, _ = os.path.splitext(name)
+    if capture_names.parse(base):
+        return capture_names.recording(base)
     name = base.replace("_normalized", "")
     for suffix in ["_trimmed_VIEW_ACTION_SAFE_IVTC", "_trimmed_VIEW_ACTION_SAFE_NOIVTC",
                    "_svideo_direct", "_svideo_sdi1", "_svideo_sdi"]:

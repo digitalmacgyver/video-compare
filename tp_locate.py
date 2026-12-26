@@ -585,6 +585,24 @@ def describe(raster: Dict[str, Any]) -> list:
     return notes
 
 
+def position_notes(meta: Dict[str, Any]) -> list:
+    """Everything a reader should know of where a capture's picture sits,
+    from its measurement file's _meta: describe(), an unusual frame size,
+    reversed fields and a position found with less confidence. Empty when
+    the picture is in place and whole."""
+    raster = meta.get("raster")
+    notes = describe(raster) if raster else []
+    size = meta.get("raster_in") or (raster or {}).get("raster")
+    if size and tuple(size) != (720, 486):
+        notes.insert(0, f"{size[0]}\u00d7{size[1]} frame")
+    if raster and raster.get("field_parity_swapped") and size and size[1] == 486:
+        notes.append("field parity reversed")
+    flag = (meta.get("registration") or {}).get("quality_flag")
+    if flag not in (None, "ok"):
+        notes.append(f"position found with less confidence ({flag})")
+    return notes
+
+
 def _main():
     import argparse
     import json

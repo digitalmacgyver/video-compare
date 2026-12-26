@@ -13,6 +13,7 @@ No-reference quality metrics pipeline for comparing analog video capture devices
 - `normalize.py` — Histogram-match brightness/saturation normalization
 - `normalize_linear.py` — Simple linear Y-scale brightness normalization
 - `verify_signalstats.py` — Validate normalization convergence
+- `capture_names.py` — Reads capture names through the naming standard's own tool; use it, do not write a new pattern
 
 ## Workflow
 
@@ -69,10 +70,13 @@ python normalize.py /path/to/clips/ --reference best_clip.mov
 
 ## Data Locations
 
-- Original 16-clip dataset: `/wintmp/analog_video/noref_compare/`
-- Processor comparison clips: `/wintmp/analog_video/noref_compare/processor_comparison/`
-- VCR bakeoff clips: `/wintmp/analog_video/vcr_bakeoff/clip0{2,3,4}/`
-- Normalized outputs in `normalized/` subdirectories of each source
+- All captures: `/wintmp/analog_video/sources/`, in `orig/`, `trimmed/` and `view/` (`NAMING.md` there explains the names)
+  - Measure from `orig/` or `trimmed/`, never from `view/`
+  - Do not rename, move, delete or write anything there: always give `--output-dir` or `--outdir`
+  - Key results by recording, the file name up to its version
+  - Look up an old path in `source-history.csv` by the whole path. Do not publish that file or `derived-index.csv`
+- Earlier no-reference reports: `/wintmp/analog_video/noref_compare/`, `/wintmp/analog_video/vcr_bakeoff/clip0{2,3,4}/`
+- Test-chart reports: `/wintmp/analog_video/tp_compare/`; the one on all captures is `sw2_report_all/`
 
 ## Testing
 

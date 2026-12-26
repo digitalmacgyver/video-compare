@@ -124,7 +124,7 @@ def test_sidecars_are_written_for_a_measured_capture():
         with open(path, "w") as f:
             json.dump(tp_measure.measure(cap, 0), f, default=float)
         written = tp_report.write_sidecars(cap, path, 0)
-        stem = os.path.splitext(path)[0]
+        stem = os.path.join(tmp, "ideal")
         assert sorted(written) == sorted(stem + s for s in tp_report.sidecar_suffixes())
         assert all(os.path.getsize(p) > 100 for p in written)
         for key in STRIPS:

@@ -155,7 +155,11 @@ Reference-based analysis of captures of the Snell & Wilcox Test Chart #2 (NTSC v
 # Measure every capture in a directory and render one combined report
 python tp_report.py /path/to/captures/ --output report.html
 
-# Options: --pattern "*.avi,*.mov"  --outdir DIR  --force  --frame-index N  --no-overlays
+# Options: --pattern "*.avi,*.mov"  --exclude "*_at61*"  --outdir DIR  --force  --frame-index N  --no-overlays
+
+# Also write the at-a-glance table and the comparisons as data (glance.json, comparisons.json),
+# and measure some captures at six more frames, to say how far a figure moves within one capture
+python tp_report.py /path/to/captures/ --outdir DIR --output DIR/report.html --data --spread "*machhd-pedOn*"
 
 # Or run the two steps separately
 python tp_measure.py capture.avi --output capture.json
@@ -167,7 +171,15 @@ python tp_scoreboard.py /path/to/report_dir/
 
 `tp_scoreboard.py` lists the captures of a report in one table, best Rank first. Each row gives the measurements the capture is best in (in bold when no other capture shares the figure), how many it is among the three best figures in, the ones in the warning band and the ones outside both bands with the figure measured, and where its picture sits and what of the chart is missing. Captures with the same figure share a place, so all those with the best figure count as first. The figures, grades and Rank are the full report's.
 
-Capture file names may say how each capture was made, as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output reached the capture card (`sdi` or `component`). A device that appears with more than one group of settings is numbered in the at-a-glance table, `DPS-470 (1)`, `DPS-470 (2)`, with a line under the table saying which settings each number stands for. `--check-names` (on `tp_report.py` and `tp_compare.py`) lists the names that break `tpgSw2_link_device_settings_output` or lack a composite or S-Video partner, and says where two unpartnered names that are nearly alike differ, since one of them is probably misspelled. A capture made straight into the capture card, with no processor before it, names the card as the processor and repeats the link as the output: `tpgSw2_composite_BlackMagicDecklinkStudio4k_pedestalOn_composite` and `tpgSw2_svideo_BlackMagicDecklinkStudio4k_pedestalOn_svideo`, which count as a composite and S-Video pair. Spaces in a name separate its fields as underscores do. A comparison of one processor's settings may name its files `processor_link_settings` instead, for example `snellmhd_composite_pedOn_combOff_nrOff.mov`. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), draws one chart for composite and one for S-Video, where pointing at the lines names every capture that passes under the pointer.
+Capture file names may say how each capture was made. Names in the owner's current naming standard, such as `sw2_tpg21_cvbs_x50-combOn-tbcOff_orig.mov`, are read with the tool that defines the standard (`source_names.py`, in a separate repository; `capture_names.py` looks for it beside this one, or at the path in the `SOURCE_NAMES` environment variable). Such a capture is known everywhere by its recording, the name up to its version: it is the label in the report, and the measurements and crops are written as `<recording>_stage2.json` and `<recording>_<kind>.png`. `--check-names` then holds the names to the standard. When the names allow it, the report has three more sections:
+
+- **Repeat captures:** two takes of one path at the same settings, with the change in every measure beside how far each figure moves between frames of one capture. This says how small a difference is too small to mean anything.
+- **One setting at a time:** every pair whose names give the same settings but for one.
+- **The source:** the same path fed by another player.
+
+Without that tool such a name is treated like any other file name. The tools do not write into the shared folder that holds the captures (the one with `source-history.csv` in it): give `--outdir` or `--output-dir`.
+
+Older names say it as `source_link_processor_settings_output`, for example `tpgSw2_svideo_dps_syncmodeTbc_tbcNormal_sdi.avi`: the signal source, `composite` or `svideo` for how it reached the processor, the processor, any settings, and how its output reached the capture card (`sdi` or `component`). A device that appears with more than one group of settings is numbered in the at-a-glance table, `DPS-470 (1)`, `DPS-470 (2)`, with a line under the table saying which settings each number stands for. `--check-names` (on `tp_report.py` and `tp_compare.py`) lists the names that break `tpgSw2_link_device_settings_output` or lack a composite or S-Video partner, and says where two unpartnered names that are nearly alike differ, since one of them is probably misspelled. A capture made straight into the capture card, with no processor before it, names the card as the processor and repeats the link as the output: `tpgSw2_composite_BlackMagicDecklinkStudio4k_pedestalOn_composite` and `tpgSw2_svideo_BlackMagicDecklinkStudio4k_pedestalOn_svideo`, which count as a composite and S-Video pair. Spaces in a name separate its fields as underscores do. A comparison of one processor's settings may name its files `processor_link_settings` instead, for example `snellmhd_composite_pedOn_combOff_nrOff.mov`. The report lists those fields in its Sources table, does not guess a decoder type for a capture that arrived as S-Video, and, when there are more captures than line colors (eight), draws one chart for composite and one for S-Video, where pointing at the lines names every capture that passes under the pointer.
 
 The report opens with an at-a-glance table, one row per capture: device, input, Rank, then each figure marked good / warning / outside against a tolerance band. Click a column heading to sort by it. **Rank** is the average of the capture's place in each column (1 for the best figure; captures that tie share a place, and the next one counts everyone ahead of it), lower is better. Every column weighs the same, so Rank does not say which differences matter for your material or which can be corrected afterward. The report then goes through the measurements in order of importance:
 
@@ -193,6 +205,8 @@ Everything after the levels is measured relative to the capture's own levels, so
 | `tp_measure.py` | Measure one capture, write JSON and the sidecar PNGs the report embeds |
 | `tp_compare.py` | Render the HTML comparison from measurement JSONs |
 | `tp_scoreboard.py` | One-table summary of the same measurements, best Rank first |
+| `tp_pairs.py` | Repeat captures, one-setting pairs and source comparison, for captures named by the naming standard |
+| `capture_names.py` | Reads names that follow the naming standard; used by both toolsets |
 | `tp_locate.py` | Find the chart in the frame; report picture position and missing edges |
 | `tp_levels.py` | Luma and chroma levels, clipping and headroom |
 | `tp_freq.py` | Luma resolution, chroma resolution and Y/C delay, vertical resolution |

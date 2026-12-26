@@ -34,8 +34,8 @@ standard variant. Notably:
 - All measurement features (tartan, gray, bursts) are rendered at their
   native composite-quality levels.
 
-Captures observed: `tpgSw2_composite_snellhdSnellGroup_pedIn_sdi.avi`,
-`tpgSw2_composite_snellldRack_pedIn_sdi.avi`.
+Captures observed: `sw2_tpg21_cvbs_machhd-pedOn_take2`,
+`sw2_tpg21_cvbs_machhd-pedOn`.
 
 ### `dvd` — DVD-distributed re-rendering
 

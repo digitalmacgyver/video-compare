@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import numpy as np
+import capture_names
 from common import ALL_KEYS, METRIC_INFO, COLORS_7, COLORS_14, compute_composites
 from html_report import HTML_CSS
 
@@ -301,6 +302,11 @@ def main():
             raw = json.load(f)
         # Filter out metadata keys and non-metric fields
         data = {k: v for k, v in raw.items() if not k.startswith("_")}
+        # The naming standard puts the content first (clip04_..., twister_...): the
+        # rest of the name is what the reports have in common.
+        paths = {k: capture_names.without_content(k) for k in data}
+        if len(set(paths.values())) == len(paths):
+            data = {paths[k]: v for k, v in data.items()}
         for dev in data:
             data[dev].pop("n_frames", None)
             data[dev].pop("_source_file", None)

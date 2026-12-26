@@ -19,9 +19,7 @@ Usage:
 """
 
 import glob
-import html
 import os
-import re
 from typing import Any, Dict, List, Optional
 
 import tp_compare as tc
@@ -43,27 +41,10 @@ def value_places(badness: List[Optional[float]]) -> List[Optional[int]]:
     return [None if b is None else values.index(b) + 1 for b in badness]
 
 
-def _shown(cell: str) -> str:
-    """What a table cell reads, without its grade mark."""
-    text = re.sub(r'<span class="mk[^>]*>.*?</span>', "", cell).replace("<br>", " ")
-    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", text))).strip()
-
-
 def position_notes(c: Dict[str, Any]) -> List[str]:
     """Where the picture sits and what of the chart is missing, as plain
     phrases; empty when it is in place and whole."""
-    meta = c.get("_meta") or {}
-    raster = meta.get("raster")
-    notes = list(tp_locate.describe(raster)) if raster else []
-    size = meta.get("raster_in") or (raster or {}).get("raster")
-    if size and tuple(size) != (720, 486):
-        notes.insert(0, f"{size[0]}\u00d7{size[1]} frame")
-    if raster and raster.get("field_parity_swapped") and size and size[1] == 486:
-        notes.append("field parity reversed")
-    flag = (meta.get("registration") or {}).get("quality_flag")
-    if flag not in (None, "ok"):
-        notes.append(f"position found with less confidence ({flag})")
-    return notes
+    return tp_locate.position_notes(c.get("_meta") or {})
 
 
 def prepare(captures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -94,10 +75,18 @@ def scoreboard_rows(captures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         fields = tc._capture_fields(c)
         row = {"capture": tc._label(c), "device": tc._device(c) or tc._label(c),
                "link": fields["link"] if fields else None,
-               "settings": ("_".join(fields["settings"]) if fields else ""),
-               "numbered": bool(fields) and tc._device(c) != fields["processor"],
-               "rank": tc.glance_rank(places, i), "best": [], "top": {},
+               "settings": (", " if fields.get("recording") else "_").join(fields["settings"])
+                           if fields else "",
+               # settings are shown where the device alone does not name the row
+               "numbered": bool(fields) and (tc._device(c) != fields["processor"]
+                                             or bool(fields.get("recording"))),
+               "tip": (fields.get("recording") or "_".join(fields["settings"]))
+                      if fields else "",
+               "settings_html": "", "rank": tc.glance_rank(places, i), "best": [], "top": {},
                "warn": [], "bad": [], "position": position_notes(c)}
+        # settings with commas between them wrap there; others need to be told where
+        as_html = tc._e if fields and fields.get("recording") else tc._breakable
+        row["settings_html"] = as_html(row["settings"] or "no settings named")
         for k, name in enumerate(names):
             place = by_value[k][i]
             if place is not None and place <= TOP:
@@ -106,7 +95,7 @@ def scoreboard_rows(captures: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 row["best"].append((name, by_value[k].count(1) == 1))
             level = tc.cell_level(table[i][k][0])
             if level in ("warn", "bad"):
-                row[level].append((name, _shown(table[i][k][0])))
+                row[level].append((name, tc.cell_text(table[i][k][0])))
         rows.append(row)
     rows.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0.0,
                              r["device"].lower(), (r["link"] or "").lower()))
@@ -155,7 +144,7 @@ def render_table(captures: List[Dict[str, Any]]) -> str:
             + tc._th("#", "Order by Rank, best first.", **sort("num", 0))
             + tc._th("Device", "The processor, from the capture's file name. A device "
                      "captured with more than one group of settings is numbered, with "
-                     "the settings beneath.", **sort("text", 1))
+                     "the settings beneath. Point at a device for the whole name.", **sort("text", 1))
             + tc._th("Input", "How the signal reached the processor.", **sort("text", 2))
             + tc._th("Rank", RANK_TIP, **sort("num", 3))
             + tc._th("Best in", "Measurements in which this capture has the best value "
@@ -189,10 +178,10 @@ def render_table(captures: List[Dict[str, Any]]) -> str:
         cells = [
             tc._sort_attr(tc._td(str(n), cls="num place"), n),
             f'<th class="dev" scope="row" data-v="{tc._e(r["device"].lower())}"'
-            + (f' title="{tc._e(r["settings"])}"' if r["settings"] else "")
+            + (f' title="{tc._e(r["tip"])}"' if r["tip"] else "")
             + f'>{tc._breakable(r["device"])}'
-            + (f'<span class="small">{tc._breakable(r["settings"] or "no settings named")}'
-               "</span>" if r["numbered"] else "") + "</th>",
+            + (f'<span class="small">{r["settings_html"]}</span>' if r["numbered"] else "")
+            + "</th>",
             tc._sort_attr(tc._td(tc._e(r["link"] or tc.DASH), cls="txt"),
                           (r["link"] or "").lower() or None),
             tc._sort_attr(tc._td(tc._num(r["rank"], "{:.1f}"), cls="num rank"),
